@@ -57,6 +57,27 @@ Hermes-first release: OpenClaw is no longer the reference platform.
 - Docs: tool counts corrected (100 tools / 27 aliases, hidden `screenshot`
   alias), CHANGELOG version ordering reconciled.
 
+### Security (audit round 2)
+- **Android command injection fixed**: `adb shell` values are now single-quoted
+  for the device shell (`shellQuote`), coordinates must be integers, and key
+  names / package names are pattern-checked — an `input text` value containing
+  `; <command>` could previously run that command on the phone.
+- **Named-process kill guard**: `killAppProtectionReason(pid, name)` blocks
+  `launchd`, `WindowServer`, `loginwindow`, `kernel_task`, `Dock`, `Finder`,
+  `SystemUIServer`, `coreauthd`; the pid is resolved via `resolveProcessName()`.
+- **Server-side tool policy + audit**: `NEWEST_DC_TOOL_POLICY=readonly|no-dangerous`
+  and `NEWEST_DC_ALLOWED_TOOLS` are enforced inside the server, so a bare
+  `hermes mcp add` install is not ungated; dangerous calls emit an `[audit]` line.
+- Windows `desktop_launch_app` no longer routes through `cmd.exe start`
+  (a target like `foo & calc` injected a second command); it uses PowerShell
+  with escaped quotes.
+- `desktop_screenshot_prompt_guard` is documented and flagged as **advisory**
+  pattern matching — it does not OCR pixels and is not a security boundary.
+- `scripts/check.sh` uses a private temp directory instead of the predictable
+  `/tmp/ndc-status.json`.
+- `scripts/install.sh` downloads the cua-driver installer, prints its sha256 and
+  supports `NEWEST_DC_CUA_INSTALL_SHA256` pinning instead of a blind `curl | bash`.
+
 ### Deferred
 - SafetyGate-style risk/confirmation, dry-run mode and accessibility `find`
   (studied from Freefall) are not in this release.
