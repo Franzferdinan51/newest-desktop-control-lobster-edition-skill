@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-64 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
-105 tools in `tools/list`. Read-only tools never touch the cursor; input and
+64 desktop tools, 13 Android tools, 3 diagnostics and 27 legacy aliases —
+107 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -154,6 +154,11 @@ CUA act tool appends a compact accessibility snapshot; `dry_run: true` (or
 `NEWEST_DC_REQUIRE_CONFIRM`. `NEWEST_DC_TELEMETRY=1` logs `{tool, ms, ok}` per
 call. `node src/server.js --http 8791 --http-only` serves the same tools over
 loopback HTTP with a bearer token (`NEWEST_DC_HTTP_TOKEN`, 32+ chars).
+
+### Android text control
+
+`android_find_text(text)` returns nodes with `bounds`/`center`;
+`android_tap_text(text, index?)` taps one node's centre and refuses ambiguity.
 
 ### Diagnostics
 

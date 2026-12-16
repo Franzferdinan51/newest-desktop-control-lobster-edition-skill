@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.5.0] — 2026-12-16
+
+### Added
+- **`android_find_text`** — parse the uiautomator dump into nodes with `bounds`
+  and `center`, matching text, content-desc or resource-id (exported
+  `parseUiDump()` / `findUiNodes()`, regex-based so the repo keeps zero npm
+  dependencies).
+- **`android_tap_text`** — tap the centre of the node whose text matches;
+  ambiguous matches are refused unless `index` is passed, and an unknown text
+  errors instead of tapping blind.
+- **macOS CI job** — the workflow now runs the suite on `macos-latest` as well
+  as `ubuntu-latest`, so Darwin-only branches (screencapture, AppleScript
+  window queries, python resolution) are exercised headless.
+
+### Changed
+- Hermes plugin is 76 tools: `android_find_text` joins `android_read`
+  (`android_tap_text` is deliberately not exposed — it is an input tool and
+  belongs behind `allow_input_tools`).
+- Tool count is 107 (64 desktop, 13 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 175 Node tests pass locally, 0 skipped (4 new Android tests cover XML
+  parsing, matching, ambiguity refusal and the exact `adb shell input tap`
+  command line through the injectable `runAdb`).
+- Live against the attached Pixel (`ZT4227P8NK`, Fleet Deck):
+  `android_ui_dump` returned 4,385 bytes and `android_find_text("‹ BACK")`
+  reported 1 of 171 nodes with `bounds {0,603,401,681}` and `center (201,642)`.
+
+
 ## [1.4.0] — 2026-12-16
 
 ### Added

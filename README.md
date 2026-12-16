@@ -303,7 +303,14 @@ android_key
 android_launch_app
 android_ui_dump
 android_logcat
+android_find_text
+android_tap_text
 ```
+
+Text-based control: `android_find_text` parses the uiautomator dump and returns
+matches with `bounds` and `center` (text, content-desc or resource-id), and
+`android_tap_text` taps the centre of the node whose text matches — refusing
+when the text is ambiguous unless you pass `index`.
 
 ## Desktop tools
 
@@ -361,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (105 tools total: 64 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (107 tools total: 64 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -537,6 +544,10 @@ scripts/inspect.js            interactive tool inspector
 For agent-facing integration guidance, see [`docs/AGENTS.md`](docs/AGENTS.md).
 
 ## Testing and CI
+
+CI runs the Node suite on **both** `ubuntu-latest` and `macos-latest`, so the
+Darwin-only code paths (screencapture, AppleScript window queries, python
+resolution) are at least exercised headless.
 
 `main` is checked by GitHub Actions on every push and pull request.
 

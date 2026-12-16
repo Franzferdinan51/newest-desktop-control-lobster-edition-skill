@@ -323,3 +323,79 @@ test('desktop_zoom returns an upscaled image block plus its metadata', async () 
   assert.equal(meta.scale, 2);
   assert.equal(meta.text, 'hello');
 });
+
+// --- v1.5: Android text search and tap-by-text ------------------------------
+
+const UI_XML = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node index="0" text="Settings" resource-id="com.android.settings:id/title" class="android.widget.TextView" content-desc="" clickable="false" bounds="[0,0][1080,120]" />
+  <node index="1" text="" resource-id="com.android.settings:id/search" class="android.widget.ImageView" content-desc="Search settings" clickable="true" bounds="[980,20][1060,100]" />
+  <node index="2" text="WLAN" resource-id="com.android.settings:id/dashboard_tile" class="android.widget.TextView" content-desc="" clickable="true" bounds="[0,200][1080,400]" />
+</hierarchy>`;
+
+test('parseUiDump turns uiautomator XML into nodes with centres', async () => {
+  const { parseUiDump } = await import('../src/backends/android.js');
+  const nodes = parseUiDump(UI_XML);
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[0].text, 'Settings');
+  assert.deepEqual(nodes[0].center, { x: 540, y: 60 });
+  assert.equal(nodes[1].content_desc, 'Search settings');
+  assert.equal(nodes[1].clickable, true);
+  assert.deepEqual(nodes[2].bounds, { x1: 0, y1: 200, x2: 1080, y2: 400 });
+  assert.equal(parseUiDump('<hierarchy></hierarchy>').length, 0);
+  assert.equal(parseUiDump(null).length, 0);
+});
+
+test('findUiNodes matches text, content-desc and resource-id', async () => {
+  const { parseUiDump, findUiNodes } = await import('../src/backends/android.js');
+  const nodes = parseUiDump(UI_XML);
+  assert.deepEqual(findUiNodes(nodes, { text: 'wlan' }).map((n) => n.text), ['WLAN']);
+  assert.equal(findUiNodes(nodes, { text: 'search settings' })[0].content_desc, 'Search settings');
+  assert.equal(findUiNodes(nodes, { text: 'dashboard_tile' }) [0].text, 'WLAN');
+  assert.equal(findUiNodes(nodes, { text: 'nothing here' }).length, 0);
+  assert.equal(findUiNodes(nodes, {}).length, 0, 'empty text matches nothing');
+  assert.equal(findUiNodes(nodes, { text: 'a', limit: 1 }).length, 1);
+});
+
+test('android_tap_text refuses ambiguity and taps the matched node centre', async () => {
+  const { createAndroidBackend } = await import('../src/backends/android.js');
+  const calls = [];
+  const runAdb = async (_options, command) => {
+    calls.push(command.join(' '));
+    if (command.includes('cat')) return { stdout: UI_XML, stderr: '' };
+    if (command.includes('uiautomator')) return { stdout: 'UI hierchary dumped to: /sdcard/window_dump.xml', stderr: '' };
+    return { stdout: '', stderr: '' };
+  };
+  const android = createAndroidBackend({ runAdb });
+  const tapped = await android.tapText({ text: 'WLAN' });
+  assert.match(tapped.content[0].text, /"tapped": "WLAN"/);
+  assert.match(calls.at(-1), /^shell input tap 540 300$/, 'taps the centre of [0,200][1080,400]');
+
+  const ambiguous = createAndroidBackend({
+    runAdb: async (_o, command) => ({
+      stdout: command.includes('cat')
+        ? '<hierarchy><node text="OK" bounds="[0,0][10,10]" /><node text="OK" bounds="[20,20][30,30]" /></hierarchy>'
+        : '',
+      stderr: '',
+    }),
+  });
+  await assert.rejects(() => ambiguous.tapText({ text: 'OK' }), /matches 2 nodes; pass index/);
+  const picked = await ambiguous.tapText({ text: 'OK', index: 1 });
+  assert.deepEqual(JSON.parse(picked.content[0].text).center, { x: 25, y: 25 });
+});
+
+test('android_find_text returns matches without tapping', async () => {
+  const { createAndroidBackend } = await import('../src/backends/android.js');
+  const calls = [];
+  const android = createAndroidBackend({
+    runAdb: async (_o, command) => {
+      calls.push(command.join(' '));
+      return { stdout: command.includes('cat') ? UI_XML : '', stderr: '' };
+    },
+  });
+  const result = await android.findText({ text: 'settings' });
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.count, 3, 'text, content-desc and resource-id all match "settings"');
+  assert.equal(payload.total_nodes, 3);
+  assert.ok(calls.every((c) => !c.includes('input tap')), 'read-only search must not tap');
+});

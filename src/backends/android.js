@@ -66,10 +66,64 @@ async function runAdb(options, command, execOptions = {}) {
   return { stdout, stderr };
 }
 
+/**
+ * Parse a uiautomator XML dump into nodes with screen coordinates.
+ *
+ * No XML library: the dump is a flat list of <node> elements with quoted
+ * attributes and the repo ships zero npm dependencies. Structural fidelity
+ * (bounds -> centre) matters more than parser generality.
+ */
+export function parseUiDump(xml) {
+  const nodes = [];
+  const nodePattern = /<node\b([^>]*)>/g;
+  let match;
+  while ((match = nodePattern.exec(String(xml ?? ''))) !== null) {
+    const node = {};
+    const attrPattern = /([\w-]+)="([^"]*)"/g;
+    let attr;
+    while ((attr = attrPattern.exec(match[1])) !== null) node[attr[1]] = attr[2];
+    const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(node.bounds ?? '');
+    if (!bounds) continue;
+    const [x1, y1, x2, y2] = bounds.slice(1).map(Number);
+    nodes.push({
+      text: node.text || null,
+      content_desc: node['content-desc'] || null,
+      resource_id: node['resource-id'] || null,
+      class: node.class || null,
+      package: node.package || null,
+      clickable: node.clickable === 'true',
+      bounds: { x1, y1, x2, y2 },
+      center: { x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) },
+    });
+  }
+  return nodes;
+}
+
+/** Filter parsed nodes by a case-insensitive substring across text/content-desc/resource-id. */
+export function findUiNodes(nodes = [], { text, limit = 10 } = {}) {
+  const needle = typeof text === 'string' ? text.trim().toLowerCase() : '';
+  if (!needle) return [];
+  const out = [];
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    const haystack = [node.text, node.content_desc, node.resource_id].filter(Boolean).join(' ').toLowerCase();
+    if (!haystack.includes(needle)) continue;
+    out.push(node);
+    if (out.length >= Math.max(1, Number(limit) || 10)) break;
+  }
+  return out;
+}
+
 // runAdb is injectable so the device-shell quoting rules can be tested
 // without a phone attached.
 export function createAndroidBackend(options = {}) {
   const adb = options.runAdb ?? runAdb;
+
+  async function dumpUiXml(args = {}) {
+    const dumpPath = '/sdcard/window_dump.xml';
+    await adb(args, ['shell', 'uiautomator', 'dump', dumpPath]);
+    const { stdout } = await adb(args, ['shell', 'cat', dumpPath], { maxBuffer: 1024 * 1024 * 10 });
+    return stdout;
+  }
   return {
     async status() {
       try {
@@ -152,10 +206,26 @@ export function createAndroidBackend(options = {}) {
     },
 
     async uiDump(args = {}) {
-      const dumpPath = '/sdcard/window_dump.xml';
-      await adb(args, ['shell', 'uiautomator', 'dump', dumpPath]);
-      const { stdout } = await adb(args, ['shell', 'cat', dumpPath], { maxBuffer: 1024 * 1024 * 10 });
-      return textResult(stdout);
+      return textResult(await dumpUiXml(args));
+    },
+
+    async findText(args = {}) {
+      const nodes = parseUiDump(await dumpUiXml(args));
+      const matches = findUiNodes(nodes, { text: args.text, limit: args.limit ?? 10 });
+      return jsonResult({ count: matches.length, total_nodes: nodes.length, matches });
+    },
+
+    async tapText(args = {}) {
+      const nodes = parseUiDump(await dumpUiXml(args));
+      const matches = findUiNodes(nodes, { text: args.text, limit: args.limit ?? 10 });
+      if (!matches.length) throw new Error(`No Android UI node matches "${args.text}"`);
+      if (matches.length > 1 && args.index === undefined) {
+        throw new Error(`"${args.text}" matches ${matches.length} nodes; pass index (0-based) to pick one`);
+      }
+      const match = matches[Number(args.index ?? 0)];
+      if (!match) throw new Error(`index ${args.index} is out of range (${matches.length} matches)`);
+      await adb(args, ['shell', 'input', 'tap', String(match.center.x), String(match.center.y)]);
+      return jsonResult({ tapped: match.text ?? match.content_desc ?? match.resource_id, center: match.center, matches: matches.length });
     },
 
     async logcat(args = {}) {

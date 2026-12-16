@@ -48,6 +48,7 @@ provides_tools:
   - android_screen_size
   - android_current_activity
   - android_ui_dump
+  - android_find_text
   - android_logcat
   - desktop_mouse_move
   - desktop_mouse_click

@@ -108,6 +108,9 @@ _SPECS: dict[str, tuple[str, str, dict, list]] = {
     "android_screen_size": (GROUP_ANDROID_READ, "Get Android physical screen size.", {"device": {"type": "string"}}, []),
     "android_current_activity": (GROUP_ANDROID_READ, "Get Android focused package and activity.", {"device": {"type": "string"}}, []),
     "android_ui_dump": (GROUP_ANDROID_READ, "Dump Android UI XML.", {"device": {"type": "string"}}, []),
+    "android_find_text": (GROUP_ANDROID_READ, "Find Android UI nodes by visible text and get tap coordinates.",
+                          {"device": {"type": "string"}, "text": {"type": "string"},
+                           "limit": {"type": "integer", "default": 10}}, ["text"]),
     "android_logcat": (GROUP_ANDROID_READ, "Capture Android logcat.", {"device": {"type": "string"}, "lines": {"type": "integer", "default": 200}}, []),
     # --- act: input / mutation (default OFF, needs allow_input_tools) -----
     "desktop_mouse_move": (GROUP_ACT, "Move the desktop mouse cursor.", {"x": {"type": "integer"}, "y": {"type": "integer"}, "duration": {"type": "number", "default": 0}}, ["x", "y"]),
