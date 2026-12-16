@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { createAndroidBackend } from './backends/android.js';
@@ -16,6 +17,7 @@ const desktopToolSpecs = [
   ['desktop_zoom', 'Crop a screen region and upscale it (1–6x) so small UI text is readable; optional ocr=true also returns the text. Returns an image block plus {width, height, scale}.', { region: { type: 'array', items: { type: 'integer' }, description: '[x, y, width, height]' }, scale: { type: 'number', default: 2 }, ocr: { type: 'boolean', default: false } }, ['region']],
   ['desktop_wait_for_change', 'Block until the screen changes (or timeout). Polls a fresh capture and compares frame hashes, so an agent can wait for a page to load or a dialog to appear instead of sleeping blindly. Returns {changed, elapsed_ms, hash, frames}.', { region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to watch only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 250 } }],
   ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
+  ['desktop_wait_for_text', 'Block until the given text appears on screen (word-level OCR poll), or time out. Returns {found, elapsed_ms, polls, matches}. Use it instead of a fixed sleep after an action that opens a dialog or loads a page.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 500 }, min_conf: { type: 'number', default: 40 }, limit: { type: 'integer', default: 5 } }, ['text']],
   ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
   ['desktop_key_down', 'Press and hold a key down.', { key: { type: 'string' } }, ['key']],
@@ -359,6 +361,82 @@ export function isExcludedApp(app, env = process.env) {
     if (names.some((name) => name === rule || name.includes(rule))) return rule;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Wait for text (OCR poll)
+// ---------------------------------------------------------------------------
+
+/**
+ * Poll an OCR source until `text` shows up, or the timeout expires.
+ *
+ * `read` returns the word list (as desktop_find_text does). Injected in tests so
+ * the polling contract can be checked without a screen.
+ */
+export async function waitForText({
+  read,
+  text,
+  timeout_ms = 10000,
+  interval_ms = 500,
+  min_conf = 40,
+  limit = 5,
+  now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const started = now();
+  let polls = 0;
+  while (true) {
+    // eslint-disable-next-line no-await-in-loop
+    const words = await read();
+    polls += 1;
+    const matches = filterOcrWords(words, { text, limit });
+    const elapsed = now() - started;
+    if (matches.length) return { found: true, elapsed_ms: elapsed, polls, matches, _min_conf: min_conf };
+    if (elapsed >= timeout_ms) return { found: false, elapsed_ms: elapsed, polls, matches: [] };
+    // eslint-disable-next-line no-await-in-loop
+    await sleep(Math.min(interval_ms, Math.max(0, timeout_ms - elapsed)));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Runaway guard (rate limit) and killswitch
+// ---------------------------------------------------------------------------
+
+const callTimes = [];
+
+/** Reset the rolling call window (tests). */
+export function resetRateLimit() {
+  callTimes.length = 0;
+}
+
+/**
+ * NEWEST_DC_MAX_CALLS_PER_MINUTE=N refuses calls once more than N have been
+ * made in the last 60 seconds — the "runaway loop" guard, borrowed from
+ * Freefall's killswitch idea and cheap to reason about.
+ */
+export function rateLimitReason(name, env = process.env, now = Date.now) {
+  const limit = Number(env.NEWEST_DC_MAX_CALLS_PER_MINUTE ?? 0);
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  const cutoff = now() - 60000;
+  while (callTimes.length && callTimes[0] < cutoff) callTimes.shift();
+  if (callTimes.length >= limit) {
+    return `rate limit reached: ${callTimes.length}/${limit} calls in the last 60s (NEWEST_DC_MAX_CALLS_PER_MINUTE); tool '${name}' refused`;
+  }
+  callTimes.push(now());
+  return null;
+}
+
+/**
+ * NEWEST_DC_KILLSWITCH_FILE=/path/to/flag — while that file exists, every tool
+ * that is not read-only is refused. Creating one empty file stops an agent dead
+ * without touching the server process.
+ */
+export function killswitchReason(name, env = process.env) {
+  const file = env.NEWEST_DC_KILLSWITCH_FILE;
+  if (!file) return null;
+  if (!existsSync(file)) return null;
+  if (!INPUT_TOOLS.has(name) && !DANGEROUS_TOOLS.has(name)) return null; // read-only still allowed
+  return `killswitch engaged (${file} exists): '${name}' is not read-only; remove the file to resume`;
 }
 
 // ---------------------------------------------------------------------------
@@ -728,6 +806,27 @@ export function createToolRegistry(backends = {}) {
       return jsonResult(payload);
     },
     desktop_wait_for_change: (args) => desktop.waitForChange(args ?? {}),
+    desktop_wait_for_text: async (args) => {
+      const timeout = Math.max(0, Number(args?.timeout ?? 10)) * 1000;
+      const outcome = await waitForText({
+        read: async () => {
+          const raw = await desktop.ocrWords({
+            region: args?.region,
+            min_conf: args?.min_conf ?? 40,
+            language: args?.language ?? 'eng',
+          });
+          const payload = parseStructuredContent(raw) ?? {};
+          return Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
+        },
+        text: args?.text,
+        timeout_ms: timeout,
+        interval_ms: Math.max(50, Number(args?.interval_ms ?? 500)),
+        min_conf: args?.min_conf ?? 40,
+        limit: args?.limit ?? 5,
+      });
+      delete outcome._min_conf;
+      return jsonResult(outcome);
+    },
     desktop_zoom: async (args) => {
       const raw = await desktop.zoom({ region: args?.region, scale: args?.scale ?? 2, ocr: args?.ocr === true });
       const payload = raw?.image ? raw : parseStructuredContent(raw);
@@ -940,6 +1039,10 @@ export function createToolRegistry(backends = {}) {
     }
     const confirmReason = confirmGateReason(target, args ?? {});
     if (confirmReason) return errorResult(`Blocked: ${confirmReason}`);
+    const killReason = killswitchReason(target);
+    if (killReason) return errorResult(`Blocked: ${killReason}`);
+    const limitReason = rateLimitReason(target);
+    if (limitReason) return errorResult(`Blocked: ${limitReason}`);
 
     // Excluded processes: an agent must not drive (or read) an app the user
     // listed in NEWEST_DC_EXCLUDE_PROCESSES.

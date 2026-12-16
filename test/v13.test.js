@@ -424,3 +424,97 @@ test('android_tap_text verify=true re-dumps and reports whether the text is stil
   assert.equal(payload.state.same_text_present, true);
   assert.deepEqual(payload.state.top_texts, ['WLAN settings']);
 });
+
+// --- v1.7: wait for text, runaway guard, killswitch --------------------------
+
+test('waitForText polls until the text appears and reports the poll count', async () => {
+  const { waitForText } = await import('../src/tools.js');
+  let call = 0;
+  const read = async () => {
+    call += 1;
+    return call < 3 ? [{ text: 'Loading', conf: 90, cx: 1, cy: 1 }] : [{ text: 'Done', conf: 95, cx: 5, cy: 9 }];
+  };
+  const outcome = await waitForText({ read, text: 'done', timeout_ms: 5000, interval_ms: 1, sleep: () => Promise.resolve() });
+  assert.equal(outcome.found, true);
+  assert.equal(outcome.polls, 3);
+  assert.equal(outcome.matches[0].cx, 5);
+});
+
+test('waitForText times out with found:false when the text never shows', async () => {
+  const { waitForText } = await import('../src/tools.js');
+  let clock = 0;
+  const outcome = await waitForText({
+    read: async () => [{ text: 'Loading', conf: 90 }],
+    text: 'never',
+    timeout_ms: 1000,
+    interval_ms: 500,
+    now: () => (clock += 600),
+    sleep: () => Promise.resolve(),
+  });
+  assert.equal(outcome.found, false);
+  assert.equal(outcome.matches.length, 0);
+  assert.ok(outcome.elapsed_ms >= 1000);
+});
+
+test('NEWEST_DC_MAX_CALLS_PER_MINUTE refuses calls past the limit, read-only included', async () => {
+  const { createToolRegistry, resetRateLimit } = await import('../src/tools.js');
+  resetRateLimit();
+  let ran = 0;
+  const desktop = { ocr: async () => { ran += 1; return { content: [{ type: 'text', text: 'ok' }] }; } };
+  const registry = createToolRegistry({ desktop, cua: desktop, android: desktop, codex: desktop });
+  const previous = process.env.NEWEST_DC_MAX_CALLS_PER_MINUTE;
+  process.env.NEWEST_DC_MAX_CALLS_PER_MINUTE = '2';
+  try {
+    await registry.callTool('desktop_ocr', {});
+    await registry.callTool('desktop_ocr', {});
+    const blocked = await registry.callTool('desktop_ocr', {});
+    assert.equal(ran, 2, 'the third call must not dispatch');
+    assert.match(blocked.content[0].text, /Blocked: rate limit reached: 2\/2 calls/);
+  } finally {
+    resetRateLimit();
+    if (previous === undefined) delete process.env.NEWEST_DC_MAX_CALLS_PER_MINUTE;
+    else process.env.NEWEST_DC_MAX_CALLS_PER_MINUTE = previous;
+  }
+});
+
+test('NEWEST_DC_KILLSWITCH_FILE blocks mutating tools but leaves read-only ones working', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const { writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const flag = join(tmpdir(), `ndc-killswitch-${process.pid}.flag`);
+  writeFileSync(flag, '');
+  let moved = false;
+  let read = 0;
+  const desktop = {
+    ocr: async () => { read += 1; return { content: [{ type: 'text', text: 'read ok' }] }; },
+    mouseMove: async () => { moved = true; return { content: [] }; },
+  };
+  const registry = createToolRegistry({ desktop, cua: desktop, android: desktop, codex: desktop });
+  const previous = process.env.NEWEST_DC_KILLSWITCH_FILE;
+  process.env.NEWEST_DC_KILLSWITCH_FILE = flag;
+  try {
+    const blocked = await registry.callTool('desktop_mouse_move', { x: 1, y: 1 });
+    assert.equal(moved, false);
+    assert.match(blocked.content[0].text, /Blocked: killswitch engaged/);
+    const allowed = await registry.callTool('desktop_ocr', {});
+    assert.equal(read, 1);
+    assert.match(allowed.content[0].text, /read ok/);
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_KILLSWITCH_FILE;
+    else process.env.NEWEST_DC_KILLSWITCH_FILE = previous;
+    rmSync(flag, { force: true });
+  }
+});
+
+test('desktop_wait_for_text reaches the OCR backend and reports found', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const desktop = {
+    ocrWords: async () => ({ words: [{ text: 'Export', conf: 93, cx: 10, cy: 20, left: 0, top: 0, width: 20, height: 20 }] }),
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const result = await registry.callTool('desktop_wait_for_text', { text: 'export', timeout: 1 });
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.found, true);
+  assert.equal(payload.matches[0].text, 'Export');
+});

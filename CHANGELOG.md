@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.7.0] — 2026-12-16
+
+### Added
+- **`desktop_wait_for_text`** — polls word-level OCR until the given text
+  appears (or the timeout expires) and returns `{found, elapsed_ms, polls,
+  matches}`. The exported `waitForText()` takes an injectable reader, so the
+  polling contract is unit tested without a screen.
+- **Runaway guard** — `NEWEST_DC_MAX_CALLS_PER_MINUTE=N` refuses calls once more
+  than N have run in a rolling 60-second window (Freefall's killswitch idea).
+- **File killswitch** — while `NEWEST_DC_KILLSWITCH_FILE` exists, every
+  non-read-only tool is refused with the file path in the reason; read-only
+  tools keep working so an operator can still look at the machine. `touch` to
+  engage, `rm` to resume — no restart, no process hunting.
+
+### Changed
+- Hermes plugin is 77 tools (`desktop_wait_for_text` in `readonly`).
+- Tool count is 108 (65 desktop, 13 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 181 Node tests pass locally, 0 skipped (5 new tests: polling, timeout,
+  rate-limit refusal, killswitch blocking a move while allowing OCR, and the
+  tool handler path).
+- Live over stdio: `desktop_wait_for_text("History")` → `found: true`, one poll,
+  `cx 694 / cy 31`; a text that is not on screen → `found: false` after the
+  timeout.
+
+
 ## [1.6.0] — 2026-12-16
 
 ### Added

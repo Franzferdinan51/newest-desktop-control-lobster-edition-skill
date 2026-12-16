@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (107 tools total: 64 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (108 tools total: 65 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -409,6 +409,13 @@ munim-computer-use, vercel-labs/agent-desktop, Windows-MCP):
 - **Excluded processes** — `NEWEST_DC_EXCLUDE_PROCESSES="Slack,1Password"`
   hides those apps from `desktop_list_apps` and refuses CUA calls that target
   their pid (matched on name or bundle id).
+- **`desktop_wait_for_text`** — poll OCR until the given text appears (or
+  timeout): `{found, elapsed_ms, polls, matches}`. Use it instead of a fixed
+  sleep after an action that opens a dialog or loads a page.
+- **Runaway guard** — `NEWEST_DC_MAX_CALLS_PER_MINUTE=N` refuses calls past N in
+  a rolling 60s window.
+- **Killswitch** — while the file at `NEWEST_DC_KILLSWITCH_FILE` exists, every
+  non-read-only tool is refused; `touch` it to stop an agent, `rm` it to resume.
 - **Telemetry** — `NEWEST_DC_TELEMETRY=1` writes one JSON line per call
   (`{tool, ms, ok}`) to stderr; `registry.telemetry()` returns per-tool
   count/errors/avg/max.
