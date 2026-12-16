@@ -42,7 +42,9 @@ test('check.sh --no-tests runs all required checks and exits 0 or 2', () => {
   assert.match(r.stdout, /node\s+v\d+ >= 18/);
   assert.match(r.stdout, /python\s+Python/);
   assert.match(r.stdout, /pip\s+found/);
-  assert.match(r.stdout, /python-deps\s+all \d+ packages importable/);
+  // python-deps is an optional check: ok when the PyAutoGUI deps are present,
+  // warned (exit 2) when the host runs CUA-only. Both are healthy.
+  assert.match(r.stdout, /python-deps\s+(?:all \d+ packages importable|missing:)/);
   assert.match(r.stdout, /server-status\s+\d+ backend\(s\) available/);
 });
 

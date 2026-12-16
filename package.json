@@ -1,7 +1,7 @@
 {
   "name": "newest-desktop-control",
-  "version": "1.0.0",
-  "description": "One MCP server for agent control across macOS, Linux, Windows, Codex Computer Use, and Android devices. Consolidates desktop-control, computer-use, and ADB tools behind a single gateway.",
+  "version": "1.1.0",
+  "description": "One MCP server for agent control of a real desktop: macOS, Linux, Windows, Android ADB, and an optional CUA accessibility backend. Built for Hermes Agent; also works with Codex CLI, Claude Desktop and any MCP client.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
@@ -10,8 +10,8 @@
     "status": "node src/server.js --status",
     "verify": "node src/server.js --status",
     "setup": "bash scripts/install.sh",
-    "setup:openclaw": "node scripts/setup-config.js openclaw",
     "setup:hermes": "node scripts/setup-config.js hermes",
+    "setup:openclaw": "node scripts/setup-config.js openclaw",
     "setup:codex": "node scripts/setup-config.js codex",
     "setup:claude-desktop": "node scripts/setup-config.js claude-desktop",
     "setup:cua": "node scripts/setup-config.js cua",

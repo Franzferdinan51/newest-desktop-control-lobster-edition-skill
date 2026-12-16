@@ -88,7 +88,7 @@ const cuaToolSpecs = [
   ],
   [
     'desktop_focus_app',
-    'Route input to a background app without stealing focus. On macOS this is implicit (CGEventPostToPid reaches backgrounded apps); this tool resolves pid and calls bring_to_front for parity.',
+    'Resolve an app name to a pid and bring it to the front (cua-driver bring_to_front). This DOES take keyboard focus — the other CUA tools work in the background without it.',
     {
       pid: { type: 'integer' },
       name: { type: 'string', description: 'App name (resolved to pid automatically).' },
@@ -155,7 +155,7 @@ const cuaToolSpecs = [
   ],
   [
     'desktop_screenshot_prompt_guard',
-    'OCR + prompt-injection scan. Pass either text= for direct scan, or take a fresh screenshot and scan it. Returns {safe, reasons, ocr_text}.',
+    'ADVISORY heuristic scan for common prompt-injection phrasing. Pass text= (e.g. OCR output) and it returns {safe, reasons, ocr_text, advisory:true}. Without text= it only captures a screenshot and answers safe:null — it does NOT OCR or scan pixels. Pattern matching is trivially bypassed (paraphrase, homoglyphs, base64), so it is a hint, never a security boundary.',
     { text: { type: 'string' } },
   ],
   [
@@ -213,8 +213,158 @@ const aliasMap = {
   computer_use_launch_app: 'desktop_launch_app',
 };
 
+// Hidden from tools/list but still callable via callTool: bare `screenshot`
+// collides with browser MCP servers in clients that flatten tool names.
+const HIDDEN_ALIASES = new Set(['screenshot']);
+
 function toolSpec(name, description, properties = {}, required = []) {
   return { name, description, inputSchema: { type: 'object', properties, required } };
+}
+
+// ---------------------------------------------------------------------------
+// Server-side tool policy
+// ---------------------------------------------------------------------------
+// The Hermes plugin gates tool groups (act/dangerous off by default), but a
+// plain `hermes mcp add desktop-control -- node src/server.js` exposes every
+// tool. These env switches give the server itself a floor, and every dangerous
+// call is written to stderr so there is an audit trail either way.
+export const DANGEROUS_TOOLS = new Set([
+  'desktop_terminal',
+  'desktop_run_script',
+  'desktop_file_write',
+  'desktop_kill_process',
+  'desktop_rs_lookup',
+]);
+
+export const INPUT_TOOLS = new Set([
+  'desktop_mouse_move',
+  'desktop_mouse_click',
+  'desktop_mouse_double_click',
+  'desktop_mouse_right_click',
+  'desktop_mouse_middle_click',
+  'desktop_mouse_hover',
+  'desktop_mouse_scroll',
+  'desktop_scroll_direction',
+  'desktop_mouse_drag',
+  'desktop_key_down',
+  'desktop_key_up',
+  'desktop_keyboard_type',
+  'desktop_keyboard_press',
+  'desktop_keyboard_hotkey',
+  'desktop_keyboard',
+  'desktop_clipboard_write',
+  'desktop_type_into',
+  'desktop_key_combo',
+  'desktop_click_element',
+  'desktop_drag_element',
+  'desktop_focus_app',
+  'android_tap',
+  'android_swipe',
+  'android_text',
+  'android_key',
+]);
+
+/**
+ * Check a call against the server-side policy.
+ *
+ * NEWEST_DC_TOOL_POLICY:
+ *   unset | "full"      → everything allowed (default, backwards compatible)
+ *   "readonly"          → input + dangerous tools refused
+ *   "no-dangerous"      → dangerous tools refused, input allowed
+ * NEWEST_DC_ALLOWED_TOOLS: comma-separated allowlist; anything else refused.
+ */
+export function toolPolicyReason(name, env = process.env) {
+  const target = name;
+  const allow = String(env.NEWEST_DC_ALLOWED_TOOLS ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (allow.length && !allow.includes(target)) {
+    return `tool '${target}' is not in NEWEST_DC_ALLOWED_TOOLS`;
+  }
+  const policy = String(env.NEWEST_DC_TOOL_POLICY ?? 'full').toLowerCase();
+  if (policy === 'readonly' && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
+    return `tool '${target}' is blocked by NEWEST_DC_TOOL_POLICY=readonly`;
+  }
+  if (policy === 'no-dangerous' && DANGEROUS_TOOLS.has(target)) {
+    return `tool '${target}' is blocked by NEWEST_DC_TOOL_POLICY=no-dangerous`;
+  }
+  return null;
+}
+
+function auditDangerousCall(name, args) {
+  if (!DANGEROUS_TOOLS.has(name)) return;
+  try {
+    const entry = {
+      ts: new Date().toISOString(),
+      tool: name,
+      // Never log file contents or full commands verbatim beyond a bounded
+      // preview; the audit line is for "who ran what kind of thing".
+      args: Object.fromEntries(
+        Object.entries(args ?? {}).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 200) : value]),
+      ),
+      pid: process.pid,
+    };
+    process.stderr.write(`[audit] ${JSON.stringify(entry)}\n`);
+  } catch {
+    /* auditing must never break a call */
+  }
+}
+
+/**
+ * Pull the structured JSON payload out of an MCP tool result.
+ *
+ * Backends answer with `{content: [{type:'text', text: '<json>'}]}` (sometimes
+ * followed by an image block). Callers that need the fields must parse the
+ * text block; reading properties off the result object yields undefined.
+ */
+export function parseStructuredContent(result) {
+  const text = (result?.content ?? []).find((block) => block?.type === 'text')?.text;
+  if (typeof text !== 'string' || !text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function typeOfValue(value) {
+  if (Array.isArray(value)) return 'array';
+  if (value === null) return 'null';
+  if (Number.isInteger(value)) return 'integer';
+  return typeof value;
+}
+
+function matchesType(value, expected) {
+  const actual = typeOfValue(value);
+  if (expected === 'number') return actual === 'number' || actual === 'integer';
+  if (expected === 'integer') return actual === 'integer';
+  return actual === expected;
+}
+
+/**
+ * Enforce the declared inputSchema (required fields + primitive types) before
+ * dispatch, so a missing `keys` array surfaces as a clear argument error
+ * instead of a downstream TypeError.
+ */
+export function validateToolArgs(spec, args = {}) {
+  if (!spec?.inputSchema) return null;
+  const { properties = {}, required = [] } = spec.inputSchema;
+  for (const key of required) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') {
+      return `missing required argument '${key}'`;
+    }
+  }
+  for (const [key, schema] of Object.entries(properties)) {
+    const value = args[key];
+    if (value === undefined || schema?.type === undefined) continue;
+    if (!matchesType(value, schema.type)) {
+      return `argument '${key}' must be ${schema.type}, got ${typeOfValue(value)}`;
+    }
+    if (schema.type === 'array' && schema.items?.type) {
+      const bad = value.findIndex((item) => !matchesType(item, schema.items.type));
+      if (bad !== -1) return `argument '${key}[${bad}]' must be ${schema.items.type}`;
+    }
+  }
+  return null;
 }
 
 export function createToolRegistry(backends = {}) {
@@ -230,10 +380,12 @@ export function createToolRegistry(backends = {}) {
     toolSpec('backend_status', 'Report desktop, Android, and Codex backend availability.'),
     toolSpec('codex_mcp_config', 'Return a ready-to-use Codex Computer Use MCP config when the supported binary is available.'),
     toolSpec('permissions_check', 'Report local permissions and dependency hints.'),
-    ...Object.entries(aliasMap).map(([alias, target]) => {
-      const base = [...desktopToolSpecs, ...androidToolSpecs].find(([name]) => name === target);
-      return toolSpec(alias, `Compatibility alias for ${target}.`, base?.[2] ?? {}, base?.[3] ?? []);
-    }),
+    ...Object.entries(aliasMap)
+      .filter(([alias]) => !HIDDEN_ALIASES.has(alias))
+      .map(([alias, target]) => {
+        const base = [...desktopToolSpecs, ...androidToolSpecs].find(([name]) => name === target);
+        return toolSpec(alias, `Compatibility alias for ${target}.`, base?.[2] ?? {}, base?.[3] ?? []);
+      }),
   ];
 
   const handlers = {
@@ -302,13 +454,18 @@ export function createToolRegistry(backends = {}) {
       if (args?.capture_after) {
         try {
           const after = await cua.somCapture({ pid: args.pid, window_id: args.window_id, max_elements: 50, max_depth: 5 });
-          return {
-            ...result,
-            content: [
-              ...(result.content ?? []),
-              { type: 'text', text: JSON.stringify({ capture_after: { elements: after.elements?.slice(0, 20), title: after.title } }) },
-            ],
+          // somCapture answers with an MCP result whose structured fields live
+          // inside the JSON text content (plus an image block for the SOM
+          // screenshot). Reading `after.elements` off the result object always
+          // produced `{}` — parse the text block instead.
+          const snapshot = parseStructuredContent(after);
+          const captureAfter = {
+            elements: Array.isArray(snapshot.elements) ? snapshot.elements.slice(0, 20) : undefined,
+            title: snapshot.title,
+            count: snapshot.count,
           };
+          const extra = [{ type: 'text', text: JSON.stringify({ capture_after: captureAfter }) }];
+          return { ...result, content: [...(result.content ?? []), ...extra] };
         } catch {
           return result;
         }
@@ -372,6 +529,12 @@ export function createToolRegistry(backends = {}) {
       const target = aliasMap[name] ?? name;
       const handler = handlers[target];
       if (!handler) return errorResult(`Unknown tool: ${name}`);
+      const spec = specs.find((entry) => entry.name === target);
+      const invalid = validateToolArgs(spec, args ?? {});
+      if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
+      const policy = toolPolicyReason(target);
+      if (policy) return errorResult(`Blocked: ${policy}`);
+      auditDangerousCall(target, args);
       try {
         const result = await handler(args);
         return result ?? { content: [] };

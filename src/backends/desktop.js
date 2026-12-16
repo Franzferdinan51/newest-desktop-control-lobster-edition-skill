@@ -2,7 +2,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageResult, jsonResult, textResult } from '../response.js';
 import { runFile, runFileWithInput } from '../process.js';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { resolvePythonCmd } from '../python.js';
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 
@@ -24,8 +25,11 @@ function resolveRsToolPath() {
 
 export { resolveRsToolPath, getDefaultRsToolPaths as DEFAULT_RS_TOOL_PATHS };
 
+// Interpreter resolution lives in ../python.js: NEWEST_DC_PYTHON wins, then a
+// repo-local .venv (what scripts/install.sh now creates), then the platform
+// default. Keeping it in one place stops the two backends from drifting apart.
 function pythonCmd(platform = process.platform) {
-  return platform === 'win32' ? 'python' : 'python3';
+  return resolvePythonCmd(platform);
 }
 
 function powershellEscape(value) {
@@ -33,7 +37,12 @@ function powershellEscape(value) {
 }
 
 function appleScriptEscape(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  // A newline/tab inside an AppleScript string literal is a syntax error, so
+  // window titles with line breaks broke every window call. Collapse them.
+  return String(value)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
 }
 
 async function commandExists(command, platform = process.platform) {
@@ -55,9 +64,17 @@ async function firstAvailable(candidates, platform = process.platform) {
   return null;
 }
 
+// Actions that wait on purpose must not be killed by the default 30s cap.
+function pythonTimeoutMs(action, args = {}) {
+  const waitSeconds = Number(args.seconds ?? args.timeout ?? 0);
+  if (!Number.isFinite(waitSeconds) || waitSeconds <= 0) return 30000;
+  // desktop_wait: seconds. desktop_wait_for_image/find_image: timeout.
+  return Math.min(15 * 60 * 1000, Math.max(30000, waitSeconds * 1000 + 10000));
+}
+
 async function runPython(action, args = {}) {
   const payload = JSON.stringify({ action, args });
-  const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, { timeout: 30000 });
+  const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, { timeout: pythonTimeoutMs(action, args) });
   const text = stdout.toString('utf8').trim();
   return text ? JSON.parse(text) : {};
 }
@@ -95,7 +112,12 @@ export function platformLaunchCommand(platform, args = {}) {
     if (args.app && !args.path && !args.url) return { command: 'open', args: [...backgroundArgs, '-a', String(args.app)] };
     return { command: 'open', args: [...backgroundArgs, String(target)] };
   }
-  if (platform === 'win32') return { command: 'cmd.exe', args: ['/c', 'start', '', String(target)] };
+  if (platform === 'win32') {
+    // cmd.exe re-parses its command line: `start '' foo & calc` runs calc.
+    // PowerShell quoting is far more tractable, so route launches through it.
+    const escaped = String(target).replace(/'/g, "''");
+    return { command: 'powershell.exe', args: ['-NoProfile', '-Command', `Start-Process '${escaped}'`] };
+  }
   return { command: 'xdg-open', args: [String(target)] };
 }
 
@@ -322,7 +344,16 @@ export function createDesktopBackend(options = {}) {
         const captureDirectory = await mkdtemp(join(tmpdir(), 'newest-desktop-control-'));
         const capturePath = join(captureDirectory, 'screenshot.png');
         const commandArgs = ['-x', '-t', 'png'];
-        if (args.region) commandArgs.push('-R', args.region.join(','));
+        if (args.region !== undefined) {
+          // screencapture -R wants exactly four integers; anything else fails
+          // with an opaque error from the tool itself.
+          const region = args.region;
+          const ok = Array.isArray(region)
+            && region.length === 4
+            && region.every((value) => Number.isInteger(Number(value)));
+          if (!ok) throw new Error('desktop_screenshot region must be [x, y, width, height] integers');
+          commandArgs.push('-R', region.map(Number).join(','));
+        }
         commandArgs.push(capturePath);
         try {
           await runFile('screencapture', commandArgs, { timeout: 30000 });
@@ -384,7 +415,13 @@ export function createDesktopBackend(options = {}) {
     async listProcesses() { return jsonResult(await runPython('list_processes')); },
     async killProcess(args = {}) { await runPython('kill_process', args); return textResult(`Killed process ${args.pid}`); },
     async keyboardType(args = {}) { await runPython('keyboard_type', args); return textResult(`Typed ${String(args.text ?? '').length} characters on desktop`); },
-    async keyboardPress(args = {}) { const presses = Math.max(1, Number(args.presses ?? 1)); for (let i = 0; i < presses; i += 1) await runPython('keyboard_press', { ...args, presses: 1 }); return textResult(`Pressed desktop key ${args.key} ${presses} time(s)`); },
+    async keyboardPress(args = {}) {
+      const requested = Number(args.presses ?? 1);
+      if (!Number.isFinite(requested) || requested < 1) throw new Error('desktop_keyboard_press presses must be a positive number');
+      const presses = Math.min(100, Math.floor(requested));
+      for (let i = 0; i < presses; i += 1) await runPython('keyboard_press', { ...args, presses: 1 });
+      return textResult(`Pressed desktop key ${args.key} ${presses} time(s)`);
+    },
     async keyboardHotkey(args = {}) { await runPython('keyboard_hotkey', args); return textResult(`Pressed desktop hotkey ${args.keys.join('+')}`); },
     async keyboard(args = {}) { if (args.text) return this.keyboardType(args); const key = args.key ?? args.press; if (key) return this.keyboardPress({ ...args, key }); throw new Error('desktop_keyboard requires text, key, or press'); },
     async cursorPosition() { return jsonResult(await runPython('cursor_position')); },
@@ -441,7 +478,20 @@ export function createDesktopBackend(options = {}) {
       return textResult(`${stdout}${stderr}`.slice(0, 10000));
     },
 
-    async fileRead(args = {}) { if (!args.path) throw new Error('desktop_file_read requires path'); const limit = Math.max(1, Number(args.limit ?? 10000)); const content = await readFile(args.path, 'utf8'); return textResult(content.slice(0, limit)); },
+    async fileRead(args = {}) {
+      if (!args.path) throw new Error('desktop_file_read requires path');
+      const limit = Math.max(1, Number(args.limit ?? 10000));
+      // Read at most limit bytes: reading a multi-GB log into memory just to
+      // slice it took the whole server down.
+      const handle = await open(args.path, 'r');
+      try {
+        const buffer = Buffer.alloc(limit);
+        const { bytesRead } = await handle.read(buffer, 0, limit, 0);
+        return textResult(buffer.subarray(0, bytesRead).toString('utf8'));
+      } finally {
+        await handle.close();
+      }
+    },
     async fileWrite(args = {}) { if (!args.path) throw new Error('desktop_file_write requires path'); await writeFile(args.path, String(args.content ?? ''), 'utf8'); return textResult(`Wrote ${String(args.content ?? '').length} bytes to ${args.path}`); },
 
     async terminal(args = {}) {

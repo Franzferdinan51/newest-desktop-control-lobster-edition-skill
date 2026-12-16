@@ -1,5 +1,88 @@
 # Changelog
 
+## [1.1.0] — 2026-12-16
+
+Hermes-first release: OpenClaw is no longer the reference platform.
+
+### Added
+- **`hermes-plugin/desktop-control/`** — a real Hermes plugin (manifest_version 2)
+  that forwards every call over stdio to `src/server.js` and gates the tool set
+  by group: `readonly`, `cua_read`, `android_read` on; `act` needs
+  `allow_input_tools`; `dangerous` needs `allow_dangerous_tools`. 70 tools,
+  `request_timeout_s` with real deadline handling.
+- **`src/python.js`** — one interpreter resolver (`NEWEST_DC_PYTHON` → repo
+  `.venv` → platform default) shared by the desktop and CUA backends, `check.sh`.
+- **`cuaDaemonState()`** — distinguishes *installed* from *running*. `status()`
+  reports `detail.cua_daemon` (`running` / `socket-missing` / `stale-pid`) and a
+  `start_hint`; a dead daemon no longer looks like a working backend.
+- `test/python.test.js`, plus tests for the dead-daemon skip and the Hermes
+  config target.
+
+### Changed
+- `scripts/install.sh` builds a repo-local `.venv` instead of running
+  `pip install --user --break-system-packages`; the default config target is
+  now `hermes`.
+- `scripts/setup-config.js hermes` emits the command that actually works
+  (`hermes mcp add desktop-control -- node <server.js>`) plus the
+  `mcp_servers:` block for `~/.hermes/config.yaml`. The old JSON `mcpServers`
+  blob was not read by Hermes. `openclaw` remains as a legacy target.
+- `scripts/check.sh` treats missing Python deps as an optional check (exit 2)
+  and resolves the interpreter the same way `src/python.js` does.
+- Live CUA tests skip with a reason when the daemon is not serving.
+- `src/server.js` takes its version from `package.json`, validates
+  `tools/call` params, and answers `resources/list` / `prompts/list`.
+- `SKILL.md` rewritten as a Hermes skill manifest (the old frontmatter carried
+  OpenClaw metadata and a stale repo name); README leads with Hermes Agent.
+
+### Hardened (audit round)
+- `desktop_som_capture` returns its screenshot as a real MCP `image` content
+  block (was a top-level `_image` field clients ignored); `capture_after` on
+  `desktop_click_element` now parses that result instead of always `{}`.
+- `runFileWithInput`: stdin EPIPE no longer crashes the server, output is capped
+  at maxBuffer, and `server.js` installs uncaught/unhandled guards.
+- `tools/call` validates args against the declared schema (required + types).
+- `initialize` negotiates an unknown protocol version down to `2025-06-18`;
+  notifications are never answered; oversized frames are rejected.
+- `--status` flushes stdout before exiting (was truncating JSON on a pipe).
+- Python helpers: `find_image`/`wait_for_image` fall back to exact match when
+  OpenCV is absent (and `opencv-python-headless` is now in requirements);
+  `wait_for_image` no longer swallows real errors; `get_active_window` works on
+  macOS via System Events; `kill_process` rejects pid<=0 and protected pids;
+  `cua_action.py` reads stdin as bytes.
+- `desktop_file_read` reads at most `limit` bytes; `desktop_screenshot` verifies
+  `region` is four integers; `desktop_wait`/`wait_for_image` get a timeout that
+  matches their own wait; AppleScript escaping collapses newlines; `presses`
+  must be a positive number; `desktop_focus_app` description no longer claims
+  it does not steal focus.
+- Docs: tool counts corrected (100 tools / 27 aliases, hidden `screenshot`
+  alias), CHANGELOG version ordering reconciled.
+
+### Security (audit round 2)
+- **Android command injection fixed**: `adb shell` values are now single-quoted
+  for the device shell (`shellQuote`), coordinates must be integers, and key
+  names / package names are pattern-checked — an `input text` value containing
+  `; <command>` could previously run that command on the phone.
+- **Named-process kill guard**: `killAppProtectionReason(pid, name)` blocks
+  `launchd`, `WindowServer`, `loginwindow`, `kernel_task`, `Dock`, `Finder`,
+  `SystemUIServer`, `coreauthd`; the pid is resolved via `resolveProcessName()`.
+- **Server-side tool policy + audit**: `NEWEST_DC_TOOL_POLICY=readonly|no-dangerous`
+  and `NEWEST_DC_ALLOWED_TOOLS` are enforced inside the server, so a bare
+  `hermes mcp add` install is not ungated; dangerous calls emit an `[audit]` line.
+- Windows `desktop_launch_app` no longer routes through `cmd.exe start`
+  (a target like `foo & calc` injected a second command); it uses PowerShell
+  with escaped quotes.
+- `desktop_screenshot_prompt_guard` is documented and flagged as **advisory**
+  pattern matching — it does not OCR pixels and is not a security boundary.
+- `scripts/check.sh` uses a private temp directory instead of the predictable
+  `/tmp/ndc-status.json`.
+- `scripts/install.sh` downloads the cua-driver installer, prints its sha256 and
+  supports `NEWEST_DC_CUA_INSTALL_SHA256` pinning instead of a blind `curl | bash`.
+
+### Deferred
+- SafetyGate-style risk/confirmation, dry-run mode and accessibility `find`
+  (studied from Freefall) are not in this release.
+
+
 All notable changes to **newest-desktop-control** are documented here. The
 format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
@@ -56,7 +139,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `backend_status` now reports 4 backends (desktop, cua, android, codex) + a top-level
   `cua_driver_path`.
 
-## [0.2.0] — 2026-06-22
+## [1.0.1] — 2026-06-22
 
 ### Added
 - **7 new desktop tool handlers** (wired through `src/backends/desktop.js` and
@@ -93,10 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **`desktop_rs_lookup`** is now env-overridable. The hardcoded
-  `'/Users/duckets/Desktop/rs-agent-tools/...'` path is gone. The new
-  resolution order is `NEWEST_DC_RS_TOOL_PATH` → `DUCKETS_RS_TOOL_PATH` →
-  `~/Desktop/rs-agent-tools/...` → `~/rs-agent-tools/...` → friendly error
-  message.
+  machine-specific path is gone. The new resolution order is
+  `NEWEST_DC_RS_TOOL_PATH` → `DUCKETS_RS_TOOL_PATH` → `~/rs-agent-tools/...` → friendly error message.
 - **README.md** now leads with a "Quick Install" section that covers
   every supported agent framework.
 

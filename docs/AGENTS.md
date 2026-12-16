@@ -16,12 +16,12 @@ bash scripts/install.sh --target hermes
 ```
 
 The installer prints a ready-to-paste MCP config snippet for your
-framework (Hermes, OpenClaw, Codex, Claude Desktop, or raw MCP) and
+framework (Hermes Agent, Codex CLI, Claude Desktop, or raw MCP) and
 exits with code 0 on success.
 
 ## Tool Groups
 
-This server exposes **~102 tools** (including compatibility aliases). They
+This server exposes **100 tools** (including 27 compatibility aliases; 59 desktop, 11 Android, 3 diagnostics — plus the hidden `screenshot` alias). They
 fall into five buckets:
 
 ### 1. Desktop (40+ tools)
@@ -102,6 +102,10 @@ equivalents automatically:
   `launch_app`, etc. → `desktop_*`
 - `computer_use_screenshot`, `computer_use_mouse_*`, `computer_use_keyboard`
   → `desktop_*`
+
+Note: bare `screenshot` is hidden from tools/list because browser MCP
+servers already claim that name — call `desktop_screenshot` instead.
+It still routes if called directly.
 
 ## Safety Guidance
 
@@ -185,7 +189,7 @@ node scripts/inspect.js --server # boot the server in status mode
 ## See Also
 
 - [`README.md`](../README.md) — project overview and Quick Start
-- [`SKILL.md`](../SKILL.md) — OpenClaw skill manifest
+- [`SKILL.md`](../SKILL.md) — Hermes skill manifest (tool groups, plugin config, safety)
 - [`docs/superpowers/plans/2026-05-06-newest-desktop-control.md`](superpowers/plans/2026-05-06-newest-desktop-control.md) — original implementation plan
 - [`docs/superpowers/specs/2026-05-06-newest-desktop-control-design.md`](superpowers/specs/2026-05-06-newest-desktop-control-design.md) — design rationale
 - [`CHANGELOG.md`](../CHANGELOG.md) — release history

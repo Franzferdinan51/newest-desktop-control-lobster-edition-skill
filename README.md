@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Franzferdinan51/desktop-control-lobster-edition-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Franzferdinan51/desktop-control-lobster-edition-skill/actions/workflows/ci.yml)
 
-A cross-platform MCP server that gives AI agents one desktop-control surface for **macOS, Linux, Windows, Android, Codex, Hermes, OpenClaw, and other MCP clients**.
+A cross-platform MCP server that gives AI agents one desktop-control surface — built for **Hermes Agent**, and also usable from Codex CLI, Claude Desktop or any other MCP client on macOS, Linux and Windows.
 
 Newest Desktop Control combines normal foreground desktop automation, native window management, Android ADB control, and an optional CUA backend for accessibility-driven background control where the user's real mouse does not need to move.
 
@@ -20,7 +20,8 @@ Newest Desktop Control combines normal foreground desktop automation, native win
 - OCR visible UI text.
 - Control Android phones and emulators through ADB.
 - Use optional `cua-driver` tools for accessibility-tree/SOM control without normal cursor movement.
-- Generate ready-to-paste MCP configuration for Hermes, OpenClaw, Codex CLI, Claude Desktop, and generic MCP clients.
+- Register itself in Hermes Agent in one command (`hermes mcp add desktop-control -- node src/server.js`), or run as a gated Hermes plugin from `hermes-plugin/desktop-control`.
+- Generate matching MCP configuration for Codex CLI, Claude Desktop and generic MCP clients.
 - Report backend, dependency, and permission status.
 
 ## Architecture
@@ -46,15 +47,23 @@ System Events  wmctrl       Win32    screen/input
 
 The ordinary desktop backend is intended for broad compatibility. CUA is optional and exists for agents that need structured accessibility data or background-style interaction.
 
+Note: `cua-driver` is a daemon. Having the binary installed is not enough — the
+socket has to be served (`cua-driver serve --socket ~/Library/Caches/cua-driver/cua-driver.sock`).
+`backend_status` reports `detail.cua_daemon` (`running`, `socket-missing` or
+`stale-pid`) plus a `start_hint`, and the live CUA tests skip with that reason
+instead of failing.
+
 ## Quick start
 
 ```bash
 git clone https://github.com/Franzferdinan51/desktop-control-lobster-edition-skill.git
 cd desktop-control-lobster-edition-skill
-bash scripts/install.sh --target hermes
+bash scripts/install.sh
 ```
 
-The installer checks the host OS, installs Python dependencies, runs the test suite, and prints an MCP configuration for the requested agent framework.
+The installer checks the host OS, creates a repo-local `.venv` for the Python
+helpers (the system Python is never touched), runs the test suite, and prints
+the Hermes Agent configuration.
 
 Then verify the installation:
 
@@ -72,14 +81,41 @@ npm start
 
 The server communicates over JSON-RPC/MCP using stdio.
 
+## Hermes Agent
+
+Two supported ways in. The plugin is recommended because it gates the tool set:
+
+```bash
+# 1. gated Hermes plugin (read-only tools on by default; input + shell tools off)
+cp -R hermes-plugin/desktop-control ~/.hermes/plugins/desktop-control
+hermes plugins validate ~/.hermes/plugins/desktop-control
+hermes plugins enable desktop-control
+
+# 2. or register the raw MCP server
+hermes mcp add desktop-control -- node /abs/path/to/src/server.js
+hermes mcp list
+hermes mcp test desktop-control
+```
+
+| Plugin group | Includes | Default |
+|---|---|---|
+| `readonly` | screenshots, windows, OCR, clipboard read, pixels, processes, `backend_status`, `permissions_check` | on |
+| `cua_read` | `desktop_ax_tree`, `desktop_list_apps`, `desktop_som_capture`, prompt guard, evict | on |
+| `android_read` | `android_devices`, `android_screenshot`, `android_ui_dump`, `android_logcat`, … | on |
+| `act` | mouse, keyboard, clipboard write, launch, window moves, CUA clicks, Android input | **off** (`allow_input_tools`) |
+| `dangerous` | `desktop_terminal`, `desktop_run_script`, `desktop_file_write`, `desktop_kill_process` | **off** (`allow_dangerous_tools`) |
+
+The plugin never reimplements a backend: each call is forwarded over stdio to
+`src/server.js`.
+
 ## Generate MCP configuration
 
 ```bash
-npm run setup:openclaw
-npm run setup:hermes
+npm run setup:hermes           # default: hermes mcp add command + config.yaml block
 npm run setup:codex
 npm run setup:claude-desktop
 npm run setup:all
+npm run setup:openclaw         # legacy generic-gateway JSON, kept for old installs
 ```
 
 You can also call the generator directly:
@@ -104,9 +140,10 @@ tool_timeout_sec = 60
 
 ### Core
 
-- Node.js 18 or newer.
-- Python 3.
-- Python packages from `requirements.txt`.
+- Node.js 18 or newer (no npm dependencies).
+- Python 3.9+; `scripts/install.sh` puts `requirements.txt` into `<repo>/.venv`.
+  The helper interpreter is resolved as `NEWEST_DC_PYTHON` → `<repo>/.venv` →
+  platform default (`src/python.js`), and `scripts/check.sh` uses the same order.
 - A graphical desktop session for normal PyAutoGUI interaction.
 
 Install Python dependencies manually if needed:
@@ -322,7 +359,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations, including names such as `screenshot`, `mouse_click`, `keyboard`, `launch_app`, and `computer_use_*`.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (100 tools total: 59 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -359,8 +396,21 @@ Do not expose it to untrusted remote clients or agents.
 
 A few protections are built in:
 
-- `desktop_kill_app` blocks PID 1 and reserved/system PID ranges.
-- CUA screenshot prompt guarding can scan visible text for common prompt-injection patterns.
+- `desktop_kill_app` blocks PID 1, reserved/system PID ranges and named system
+  processes (`launchd`, `WindowServer`, `loginwindow`, `kernel_task`, `Dock`,
+  `Finder`, …); `desktop_kill_process` applies the same floor.
+- Server-side tool policy (works even with a bare `hermes mcp add`):
+  `NEWEST_DC_TOOL_POLICY=readonly` refuses input + dangerous tools,
+  `NEWEST_DC_TOOL_POLICY=no-dangerous` refuses `desktop_terminal`,
+  `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`,
+  `desktop_rs_lookup`; `NEWEST_DC_ALLOWED_TOOLS` is a comma-separated allowlist.
+  Dangerous calls also emit an `[audit]` JSON line on stderr.
+- Arguments are validated against each tool's JSON Schema before dispatch, and
+  Android `adb shell` values are quoted so the device shell cannot re-parse
+  them (textarea/package/key inputs are pattern-checked, coordinates must be
+  integers).
+- CUA screenshot prompt guarding is an **advisory** heuristic scan over text you
+  pass in (`text=`); it does not OCR pixels and is not a security boundary.
 - CUA screenshot history can be explicitly evicted to reduce unnecessary image/context retention.
 - Tool calls return MCP error results instead of intentionally crashing the server on ordinary handler failures.
 

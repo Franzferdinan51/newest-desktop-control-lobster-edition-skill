@@ -55,8 +55,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 UNAME="$(uname -s 2>/dev/null || echo unknown)"
-PYTHON_BIN="python3"
-[[ "$UNAME" == MINGW* || "$UNAME" == MSYS* || "$UNAME" == CYGWIN* ]] && PYTHON_BIN="python"
+# Interpreter resolution matches src/python.js: explicit override, then the
+# repo-local .venv that install.sh creates, then the platform default.
+if [[ -n "${NEWEST_DC_PYTHON:-}" ]]; then
+  PYTHON_BIN="$NEWEST_DC_PYTHON"
+elif [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/bin/python"
+elif [[ -x "$REPO_ROOT/.venv/Scripts/python.exe" ]]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/Scripts/python.exe"
+elif [[ "$UNAME" == MINGW* || "$UNAME" == MSYS* || "$UNAME" == CYGWIN* ]]; then
+  PYTHON_BIN="python"
+else
+  PYTHON_BIN="python3"
+fi
 
 RESULTS=()
 REQUIRED_FAIL=0
@@ -113,6 +124,7 @@ check_python_deps() {
   import_name() {
     case "$1" in
       Pillow) echo "PIL" ;;
+      opencv-python|opencv-python-headless|opencv-contrib-python) echo "cv2" ;;
       pytesseract|piteract) echo "pytesseract" ;;
       pyautogui) echo "pyautogui" ;;
       pygetwindow) echo "pygetwindow" ;;
@@ -148,7 +160,11 @@ check_python_deps() {
     [[ $skipped -gt 0 ]] && detail="$detail ($skipped platform-specific skipped)"
     record "python-deps" ok "$detail"
   else
-    record "python-deps" fail "missing: ${missing[*]} (run: bash scripts/install.sh)"
+    # Non-fatal: the PyAutoGUI backend needs these, but a CUA-only install on
+    # macOS drives the desktop through cua-driver and never imports them. A
+    # missing dep is reported as an optional failure (exit 2), not a broken
+    # install (exit 1).
+    record "python-deps" warn "missing: ${missing[*]} (optional — bash scripts/install.sh sets up .venv)" true
   fi
 }
 
@@ -162,15 +178,21 @@ check_adb() {
 }
 
 check_server_status() {
-  if (cd "$REPO_ROOT" && node src/server.js --status >/tmp/ndc-status.json 2>/tmp/ndc-status.err); then
-    if node -e "const r = require('/tmp/ndc-status.json'); if (!r.desktop || !r.android) process.exit(1)" >/dev/null 2>&1; then
-      local count; count="$(node -e "const r=require('/tmp/ndc-status.json'); console.log(Object.keys(r).filter(k => ['desktop','cua','android','codex'].includes(k) && r[k].available).length)")"
+  # Private temp dir: a predictable /tmp path is a symlink/collision target.
+  # (mktemp -d because BSD mktemp only accepts a trailing XXXXXX template.)
+  local status_dir status_file status_err
+  status_dir="$(mktemp -d "${TMPDIR:-/tmp}/ndc-status.XXXXXX")"
+  status_file="$status_dir/status.json"
+  status_err="$status_dir/status.err"
+  if (cd "$REPO_ROOT" && node src/server.js --status >"$status_file" 2>"$status_err"); then
+    if node -e "const r = require('$status_file'); if (!r.desktop || !r.android) process.exit(1)" >/dev/null 2>&1; then
+      local count; count="$(node -e "const r=require('$status_file'); console.log(Object.keys(r).filter(k => ['desktop','cua','android','codex'].includes(k) && r[k].available).length)")"
       record "server-status" ok "$count backend(s) available (desktop/cua/android/codex)"
     else
       record "server-status" warn "server boots but did not report all backends" true
     fi
   else
-    record "server-status" fail "server failed to start — see /tmp/ndc-status.err"
+    record "server-status" fail "server failed to start — see $status_err"
   fi
 }
 

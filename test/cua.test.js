@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cuaDaemonState,
   createCuaBackend,
   getDefaultCuaDriverPaths,
   resolveCuaDriverPath,
@@ -20,7 +21,16 @@ import { spawnSync } from 'node:child_process';
 
 const CUA_DRIVER = resolveCuaDriverPath();
 const CUA_AVAILABLE = CUA_DRIVER !== null;
-const CUA_SKIP = CUA_AVAILABLE ? null : 'cua-driver not installed — skipping live tests';
+// cua-driver is a daemon: the binary can be installed while the socket is down,
+// and every live call then fails with "daemon is not running". Live tests must
+// skip on that state (with the reason) instead of reporting a red suite on a
+// machine that is simply not running the daemon.
+const CUA_DAEMON_UP = CUA_AVAILABLE && cuaDaemonState().running;
+const CUA_SKIP = !CUA_AVAILABLE
+  ? 'cua-driver not installed — skipping live tests'
+  : !CUA_DAEMON_UP
+    ? 'cua-driver daemon not running (start it with: cua-driver serve) — skipping live tests'
+    : null;
 
 function skip(t, reason = CUA_SKIP) {
   if (reason) t.skip(reason);
@@ -206,7 +216,10 @@ test('evictOldScreenshots summarizer exception falls back gracefully', () => {
 
 test('scanForPromptInjection safe on empty text', () => {
   const r = scanForPromptInjection('');
-  assert.deepEqual(r, { safe: true, reasons: [] });
+  // Results are explicitly advisory: pattern matching is not a security boundary.
+  assert.equal(r.safe, true);
+  assert.deepEqual(r.reasons, []);
+  assert.equal(r.advisory, true);
 });
 
 test('scanForPromptInjection safe on benign text', () => {
@@ -248,7 +261,9 @@ test('scanForPromptInjection catches urgent action injection', () => {
 
 test('scanForPromptInjection accepts undefined input', () => {
   const r = scanForPromptInjection(undefined);
-  assert.deepEqual(r, { safe: true, reasons: [] });
+  assert.equal(r.safe, true);
+  assert.deepEqual(r.reasons, []);
+  assert.equal(r.advisory, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -256,7 +271,7 @@ test('scanForPromptInjection accepts undefined input', () => {
 // ---------------------------------------------------------------------------
 
 test('cua.listApps returns valid app array', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.listApps();
   // result is jsonResult => textResult(string), parse back
@@ -266,7 +281,7 @@ test('cua.listApps returns valid app array', async (t) => {
 });
 
 test('cua.screenSize returns sensible numbers', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.screenSize();
   const parsed = JSON.parse(result.content[0].text);
@@ -276,7 +291,7 @@ test('cua.screenSize returns sensible numbers', async (t) => {
 });
 
 test('cua.cursorPosition returns object', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.cursorPosition();
   const parsed = JSON.parse(result.content[0].text);
@@ -285,7 +300,7 @@ test('cua.cursorPosition returns object', async (t) => {
 });
 
 test('cua.axTree returns apps array (no pid)', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.axTree({});
   const parsed = JSON.parse(result.content[0].text);
@@ -293,19 +308,19 @@ test('cua.axTree returns apps array (no pid)', async (t) => {
 });
 
 test('cua.killApp rejects pid=1 with clear error', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: 1 }), /init/);
 });
 
 test('cua.killApp rejects pid=10 (reserved)', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: 10 }), /reserved_system_pid/);
 });
 
 test('cua.killApp rejects negative pid', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: -1 }), /invalid_pid/);
 });
@@ -578,7 +593,7 @@ test('killAppProtectionReason handles non-numeric gracefully', () => {
 });
 
 test('cua status when cua-driver works returns detail with screen_size', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const status = await cua.status();
   assert.equal(status.available, true);
@@ -599,4 +614,55 @@ test('desktop_evict_screenshots defaults to keep_last_n=5', async () => {
   const parsed = JSON.parse(result.content[0].text);
   assert.equal(parsed.kept.length, 5);
   assert.equal(parsed.evicted.length, 10);
+});
+
+// ---------------------------------------------------------------------------
+// som_capture result shape (audit finding: image was dropped by MCP clients)
+// ---------------------------------------------------------------------------
+
+test('shapeSomCapture emits the screenshot as an image content block', async () => {
+  const { shapeSomCapture } = await import('../src/backends/cua.js');
+  const shaped = shapeSomCapture({
+    title: 'Blender',
+    count: 2,
+    window_id: 42,
+    elements: [{ element_index: 0, role: 'AXButton', label: 'Render' }],
+    tree_markdown: '- AXButton Render',
+    image: 'aGVsbG8=',
+  });
+  const images = shaped.content.filter((block) => block.type === 'image');
+  assert.equal(images.length, 1, 'som_capture must return exactly one image content block');
+  assert.equal(images[0].data, 'aGVsbG8=');
+  assert.equal(images[0].mimeType, 'image/png');
+  assert.equal(shaped._image, undefined, 'no non-standard top-level image field');
+  const text = JSON.parse(shaped.content[0].text);
+  assert.equal(text.count, 2);
+  assert.equal(text.elements[0].label, 'Render');
+});
+
+test('shapeSomCapture omits the image block when the driver returned none', async () => {
+  const { shapeSomCapture } = await import('../src/backends/cua.js');
+  const shaped = shapeSomCapture({ title: 'No image', count: 0, elements: [], tree_markdown: '' });
+  assert.equal(shaped.content.filter((block) => block.type === 'image').length, 0);
+});
+
+// --- kill guard by process name (audit finding) -----------------------------
+
+test('killAppProtectionReason blocks protected process names, not just low pids', async () => {
+  const { killAppProtectionReason, PROTECTED_PROCESS_NAMES } = await import('../src/backends/cua.js');
+  assert.ok(PROTECTED_PROCESS_NAMES.has('WindowServer'));
+  assert.equal(killAppProtectionReason(9999, 'WindowServer'), 'protected_process:WindowServer');
+  assert.equal(killAppProtectionReason(9999, 'launchd'), 'protected_process:launchd');
+  assert.equal(killAppProtectionReason(9999, 'Safari'), null);
+  assert.equal(killAppProtectionReason(9999, null), null, 'unknown name must not block');
+});
+
+test('resolveProcessName resolves a name for this process', async () => {
+  const { resolveProcessName } = await import('../src/backends/cua.js');
+  const name = await resolveProcessName(process.pid);
+  // Linux reports the main thread name ("MainThread") while macOS reports the
+  // executable, so only assert that a non-empty name came back.
+  assert.equal(typeof name, 'string');
+  assert.ok(name.length > 0, 'expected a process name for this pid');
+  assert.equal(await resolveProcessName(0), null);
 });
