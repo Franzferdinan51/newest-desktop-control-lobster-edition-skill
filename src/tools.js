@@ -17,6 +17,7 @@ const desktopToolSpecs = [
   ['desktop_zoom', 'Crop a screen region and upscale it (1–6x) so small UI text is readable; optional ocr=true also returns the text. Returns an image block plus {width, height, scale}.', { region: { type: 'array', items: { type: 'integer' }, description: '[x, y, width, height]' }, scale: { type: 'number', default: 2 }, ocr: { type: 'boolean', default: false } }, ['region']],
   ['desktop_wait_for_change', 'Block until the screen changes (or timeout). Polls a fresh capture and compares frame hashes, so an agent can wait for a page to load or a dialog to appear instead of sleeping blindly. Returns {changed, elapsed_ms, hash, frames}.', { region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to watch only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 250 } }],
   ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
+  ['desktop_pointer_pulse', 'Flash a highlight ring at (x, y) for a moment so a human watching can see where the agent is acting. Borderless, topmost, self-destroying; it does not click and must not be used to interact. Returns {shown, x, y, radius, duration_ms}.', { x: { type: 'integer' }, y: { type: 'integer' }, radius: { type: 'integer', default: 36 }, duration_ms: { type: 'integer', default: 700 }, color: { type: 'string' }, dry: { type: 'boolean', default: false } }, ['x', 'y']],
   ['desktop_wait_for_text', 'Block until the given text appears on screen (word-level OCR poll), or time out. Returns {found, elapsed_ms, polls, matches}. Use it instead of a fixed sleep after an action that opens a dialog or loads a page.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 500 }, min_conf: { type: 'number', default: 40 }, limit: { type: 'integer', default: 5 } }, ['text']],
   ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
@@ -616,6 +617,7 @@ export const DANGEROUS_TOOLS = new Set([
 ]);
 
 export const INPUT_TOOLS = new Set([
+  'desktop_pointer_pulse',
   'desktop_mouse_move',
   'desktop_mouse_click',
   'desktop_mouse_double_click',
@@ -806,6 +808,7 @@ export function createToolRegistry(backends = {}) {
       return jsonResult(payload);
     },
     desktop_wait_for_change: (args) => desktop.waitForChange(args ?? {}),
+    desktop_pointer_pulse: (args) => desktop.pointerPulse(args ?? {}),
     desktop_wait_for_text: async (args) => {
       const timeout = Math.max(0, Number(args?.timeout ?? 10)) * 1000;
       const outcome = await waitForText({

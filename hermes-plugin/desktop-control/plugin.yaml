@@ -51,6 +51,7 @@ provides_tools:
   - android_ui_dump
   - android_find_text
   - android_logcat
+  - desktop_pointer_pulse
   - desktop_mouse_move
   - desktop_mouse_click
   - desktop_mouse_double_click

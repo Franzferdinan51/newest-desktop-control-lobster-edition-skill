@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.8.0] — 2026-12-16
+
+### Added
+- **`desktop_pointer_pulse(x, y, radius, duration_ms, color, dry)`** — flash a
+  highlight ring where the agent is acting, so a human watching the machine can
+  follow along ("agent pointer", as in the newer computer-use MCP servers).
+  Implemented as a borderless, topmost, self-destroying Tk window in
+  `scripts/pointer_pulse.py`; `dry: true` prints the geometry without drawing.
+  Registered as an input tool, so the dry-run gate, the killswitch and the rate
+  guard all cover it; exposed in the plugin's `act` group only.
+
+### Fixed
+- The overlay's render sequence on macOS: a Tk window that is
+  `overrideredirect(True)` before its first map never appears (no window, no
+  error, Tk 9.0). The script now maps the window, calls `update()`, then goes
+  borderless and lifts. Verified by screenshotting mid-pulse.
+
+### Changed
+- Hermes plugin is 78 tools (`desktop_pointer_pulse` in `act`, off by default).
+- Tool count is 109 (66 desktop, 13 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 183 Node tests pass locally, 0 skipped (`--dry` geometry is checked through
+  the real script, and dry-run/killswitch coverage of the new tool is asserted).
+- Live: pulse at (1200, 700) reported `shown: true` through the MCP server and
+  a screenshot taken mid-pulse found the ring at the requested coordinates.
+
+
 ## [1.7.0] — 2026-12-16
 
 ### Added

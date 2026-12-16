@@ -80,6 +80,19 @@ async function runPython(action, args = {}) {
   return text ? JSON.parse(text) : {};
 }
 
+// Flash a highlight ring where the agent is working (scripts/pointer_pulse.py).
+async function runPointerPulse(args = {}) {
+  const script = join(dirname(PY_ACTION), 'pointer_pulse.py');
+  const argv = [script, String(args.x), String(args.y),
+    '--radius', String(args.radius ?? 36),
+    '--duration-ms', String(args.duration_ms ?? 700)];
+  if (args.color) argv.push('--color', String(args.color));
+  if (args.dry === true) argv.push('--dry');
+  const { stdout } = await runFile(pythonCmd(), argv, { timeout: 15000 });
+  const text = stdout.toString('utf8').trim();
+  return text ? JSON.parse(text) : {};
+}
+
 async function runAppleScript(script) {
   const { stdout } = await runFile('osascript', ['-e', script], { timeout: 15000 });
   return stdout.trim();
@@ -399,6 +412,8 @@ export function createDesktopBackend(options = {}) {
     },
 
     async zoom(args = {}) { return jsonResult(await runPython('zoom', args)); },
+
+    async pointerPulse(args = {}) { return jsonResult(await runPointerPulse(args)); },
 
     async waitForChange(args = {}) {
       const timeout = Math.max(0, Number(args.timeout ?? 10)) * 1000;

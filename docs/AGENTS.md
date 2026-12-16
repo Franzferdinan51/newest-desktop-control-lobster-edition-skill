@@ -21,7 +21,7 @@ exits with code 0 on success.
 
 ## Tool Groups
 
-This server exposes **108 tools** (including 27 compatibility aliases; 65 desktop, 13 Android, 3 diagnostics — plus the hidden `screenshot` alias). They
+This server exposes **109 tools** (including 27 compatibility aliases; 66 desktop, 13 Android, 3 diagnostics — plus the hidden `screenshot` alias). They
 fall into five buckets:
 
 ### 1. Desktop (40+ tools)

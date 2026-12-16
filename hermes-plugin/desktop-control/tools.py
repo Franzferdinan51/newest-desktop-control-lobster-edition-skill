@@ -120,6 +120,12 @@ _SPECS: dict[str, tuple[str, str, dict, list]] = {
                            "limit": {"type": "integer", "default": 10}}, ["text"]),
     "android_logcat": (GROUP_ANDROID_READ, "Capture Android logcat.", {"device": {"type": "string"}, "lines": {"type": "integer", "default": 200}}, []),
     # --- act: input / mutation (default OFF, needs allow_input_tools) -----
+    "desktop_pointer_pulse": (GROUP_ACT, "Flash a highlight ring at (x, y) so a human can see where the agent is acting.",
+                              {"x": {"type": "integer"}, "y": {"type": "integer"},
+                               "radius": {"type": "integer", "default": 36},
+                               "duration_ms": {"type": "integer", "default": 700},
+                               "color": {"type": "string"}, "dry": {"type": "boolean", "default": False}},
+                              ["x", "y"]),
     "desktop_mouse_move": (GROUP_ACT, "Move the desktop mouse cursor.", {"x": {"type": "integer"}, "y": {"type": "integer"}, "duration": {"type": "number", "default": 0}}, ["x", "y"]),
     "desktop_mouse_click": (GROUP_ACT, "Click on the desktop.", {"x": {"type": "integer"}, "y": {"type": "integer"}, "button": {"type": "string", "default": "left"}, "clicks": {"type": "integer", "default": 1}}, ["x", "y"]),
     "desktop_mouse_double_click": (GROUP_ACT, "Double-click on the desktop.", {"x": {"type": "integer"}, "y": {"type": "integer"}, "button": {"type": "string", "default": "left"}}, ["x", "y"]),

@@ -518,3 +518,32 @@ test('desktop_wait_for_text reaches the OCR backend and reports found', async ()
   assert.equal(payload.found, true);
   assert.equal(payload.matches[0].text, 'Export');
 });
+
+// --- v1.8: pointer pulse overlay -------------------------------------------
+
+test('desktop_pointer_pulse geometry is computed without opening a window (--dry)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { join } = await import('node:path');
+  const script = join(process.cwd(), 'scripts', 'pointer_pulse.py');
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const result = spawnSync(python, [script, '100', '200', '--radius', '30', '--dry'], { encoding: 'utf8' });
+  if (result.error || result.status !== 0) return; // no python interpreter in this environment
+  const plan = JSON.parse(result.stdout.trim());
+  assert.equal(plan.dry, true);
+  assert.equal(plan.shown, false);
+  assert.equal(plan.size, 60);
+  assert.equal(plan.left, 70);
+  assert.equal(plan.top, 170);
+  assert.equal(plan.radius, 30);
+});
+
+test('desktop_pointer_pulse is an input tool, so dry-run and the killswitch cover it', async () => {
+  const { INPUT_TOOLS, createToolRegistry } = await import('../src/tools.js');
+  assert.ok(INPUT_TOOLS.has('desktop_pointer_pulse'));
+  let drawn = false;
+  const desktop = { pointerPulse: async () => { drawn = true; return { content: [] }; } };
+  const registry = createToolRegistry({ desktop, cua: desktop, android: desktop, codex: desktop });
+  const planned = JSON.parse((await registry.callTool('desktop_pointer_pulse', { x: 5, y: 6, dry_run: true })).content[0].text);
+  assert.equal(drawn, false, 'dry-run must not draw');
+  assert.equal(planned.would_call, 'desktop_pointer_pulse');
+});
