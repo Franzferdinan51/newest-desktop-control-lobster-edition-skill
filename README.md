@@ -361,7 +361,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (104 tools total: 63 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (105 tools total: 64 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -392,6 +392,16 @@ munim-computer-use, vercel-labs/agent-desktop, Windows-MCP):
   `skip_if_unchanged: true` (or `NEWEST_DC_SCREENSHOT_GATE=1`) answers
   `{unchanged: true}` instead of re-sending an identical frame inside the
   heartbeat window.
+- **`desktop_zoom`** — crop a region and upscale it 1–6x (optional `ocr: true`)
+  so small UI text is readable without sending a whole 4K screen.
+- **Stale-target refusal** — pass `expect_label` and/or `expect_role` with
+  `desktop_click_element` / `desktop_type_into` / `desktop_drag_element`: the
+  live accessibility tree is checked first and a mismatch returns
+  `Refused (stale_target): …` instead of clicking whatever now sits at that
+  `element_index`. Re-run `desktop_find` for fresh handles.
+- **Excluded processes** — `NEWEST_DC_EXCLUDE_PROCESSES="Slack,1Password"`
+  hides those apps from `desktop_list_apps` and refuses CUA calls that target
+  their pid (matched on name or bundle id).
 - **Telemetry** — `NEWEST_DC_TELEMETRY=1` writes one JSON line per call
   (`{tool, ms, ok}`) to stderr; `registry.telemetry()` returns per-tool
   count/errors/avg/max.
@@ -411,6 +421,19 @@ NEWEST_DC_HTTP_TOKEN="$(python3 -c 'import secrets;print(secrets.token_urlsafe(3
   compared in constant time; a missing or wrong token gets `401` with
   `WWW-Authenticate: Bearer`. `GET /healthz` is the only unauthenticated route.
 - JSON-RPC batches are accepted; notifications get `202 Accepted` with no body.
+
+### Starting the CUA daemon
+
+The CUA backend needs its driver running (binary alone is not enough):
+
+```bash
+cua-driver serve          # foreground; or `open -n -g -a CuaDriver --args serve`
+cua-driver status         # "Cua Driver daemon is running" + socket path
+cua-driver permissions grant   # one-time Accessibility + Screen Recording
+```
+
+With the daemon up, `desktop_find`, `desktop_ax_tree`, `desktop_som_capture`
+and `return_state` snapshots work and the live CUA tests stop skipping.
 
 ## Diagnostics
 

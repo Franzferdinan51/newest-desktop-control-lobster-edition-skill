@@ -37,6 +37,7 @@ provides_tools:
   - desktop_list_apps
   - desktop_find
   - desktop_wait_for_change
+  - desktop_zoom
   - desktop_find_text
   - desktop_run_steps
   - desktop_som_capture

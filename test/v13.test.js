@@ -249,3 +249,77 @@ test('telemetry counts calls per tool and logs only when enabled', async () => {
   assert.equal(summary.desktop_get_screen_size.errors, 1);
   assert.equal(registry.telemetry().desktop_ocr.count, 2);
 });
+
+// --- v1.4: stale-target refusal, excluded processes, zoom -------------------
+
+test('staleTargetReason refuses a label that changed under the element handle', async () => {
+  const { staleTargetReason } = await import('../src/tools.js');
+  assert.match(staleTargetReason({ label: 'Save' }, null), /stale target/);
+  assert.equal(staleTargetReason({ label: 'save' }, { element_index: 3, role: 'AXButton', label: 'Save As' }), null);
+  assert.match(
+    staleTargetReason({ label: 'Save' }, { element_index: 3, role: 'AXButton', label: 'Delete' }),
+    /expected a label containing "Save"/,
+  );
+  assert.match(
+    staleTargetReason({ role: 'AXButton' }, { element_index: 3, role: 'AXTextField', label: 'x' }),
+    /expected role AXButton/,
+  );
+  assert.equal(staleTargetReason({ role: 'axbutton' }, { element_index: 3, role: 'AXButton', label: 'x' }), null);
+});
+
+test('expect_label on desktop_click_element is checked against the live tree before clicking', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let clicked = false;
+  const cua = {
+    clickElement: async () => { clicked = true; return { content: [{ type: 'text', text: '{"clicked":true}' }] }; },
+    axTree: async () => ({
+      content: [{ type: 'text', text: JSON.stringify({ window: { pid: 1, window_id: 2, title: 'T', elements: [{ element_index: 7, role: 'AXButton', label: 'Delete' }] } }) }],
+    }),
+  };
+  const registry = createToolRegistry({ cua, desktop: {}, android: {}, codex: {} });
+  const refused = await registry.callTool('desktop_click_element', { pid: 1, element_index: 7, expect_label: 'Save' });
+  assert.equal(clicked, false);
+  assert.match(refused.content[0].text, /Refused \(stale_target\)/);
+  const ok = await registry.callTool('desktop_click_element', { pid: 1, element_index: 7, expect_label: 'Delete' });
+  assert.equal(clicked, true);
+  assert.match(ok.content[0].text, /clicked/);
+});
+
+test('isExcludedApp matches on name or bundle id, and desktop_list_apps hides them', async () => {
+  const { isExcludedApp, createToolRegistry } = await import('../src/tools.js');
+  const env = { NEWEST_DC_EXCLUDE_PROCESSES: 'Slack, com.1password.1password' };
+  assert.equal(isExcludedApp({ name: 'Slack', pid: 1 }, env), 'slack');
+  assert.equal(isExcludedApp({ name: '1Password', bundle_id: 'com.1password.1password' }, env), 'com.1password.1password');
+  assert.equal(isExcludedApp({ name: 'Hermes', bundle_id: 'com.nousresearch.hermes' }, env), null);
+  assert.equal(isExcludedApp({ name: 'Slack' }, {}), null);
+
+  const previous = process.env.NEWEST_DC_EXCLUDE_PROCESSES;
+  process.env.NEWEST_DC_EXCLUDE_PROCESSES = 'Slack';
+  try {
+    const cua = {
+      listApps: async () => ({ content: [{ type: 'text', text: JSON.stringify({ apps: [{ name: 'Slack', pid: 1 }, { name: 'Hermes', pid: 2 }] }) }] }),
+    };
+    const registry = createToolRegistry({ cua, desktop: {}, android: {}, codex: {} });
+    const payload = JSON.parse((await registry.callTool('desktop_list_apps', {})).content[0].text);
+    assert.deepEqual(payload.apps.map((a) => a.name), ['Hermes']);
+    assert.equal(payload.excluded, 1);
+    const blocked = await registry.callTool('desktop_find', { pid: 1, text: 'x' });
+    assert.match(blocked.content[0].text, /NEWEST_DC_EXCLUDE_PROCESSES/);
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_EXCLUDE_PROCESSES;
+    else process.env.NEWEST_DC_EXCLUDE_PROCESSES = previous;
+  }
+});
+
+test('desktop_zoom returns an upscaled image block plus its metadata', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const desktop = {
+    zoom: async () => ({ image: Buffer.from('png').toString('base64'), width: 400, height: 200, scale: 2, text: 'hello' }),
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const result = await registry.callTool('desktop_zoom', { region: [0, 0, 200, 100], scale: 2, ocr: true });
+  assert.equal(result.content[0].type, 'image');
+  const meta = JSON.parse(result.content[1].text);
+  assert.equal(meta.scale, 2);
+  assert.equal(meta.text, 'hello');
+});

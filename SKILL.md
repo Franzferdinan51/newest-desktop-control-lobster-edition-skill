@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-63 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
-104 tools in `tools/list`. Read-only tools never touch the cursor; input and
+64 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
+105 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -137,6 +137,13 @@ Other config targets: `npm run setup:codex`, `setup:claude-desktop`,
 `android_devices`, `android_screenshot`, `android_screen_size`,
 `android_current_activity`, `android_tap`, `android_swipe`, `android_text`,
 `android_key`, `android_launch_app`, `android_ui_dump`, `android_logcat`
+
+### Guard rails and reading
+
+`desktop_zoom(region, scale, ocr)` for small text; `expect_label`/`expect_role`
+on click/type/drag refuses a stale `element_index` before acting;
+`NEWEST_DC_EXCLUDE_PROCESSES` hides apps from `desktop_list_apps` and refuses
+calls that target them. CUA needs the driver running: `cua-driver serve`.
 
 ### Agent-loop helpers
 

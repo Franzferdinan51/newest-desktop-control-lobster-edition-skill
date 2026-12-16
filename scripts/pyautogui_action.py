@@ -128,6 +128,35 @@ def main():
             print(json.dumps({"error": str(e), "text": ""}))
         return
 
+    if action == "zoom":
+        # Crop a screen region and upscale it: small UI text becomes readable
+        # (and OCR-able) without sending the whole screen.
+        try:
+            import io
+            import pytesseract
+            from PIL import Image
+
+            region = args.get("region")
+            if not region or len(region) != 4:
+                raise ValueError("zoom needs region [x, y, width, height]")
+            scale = float(args.get("scale", 2.0))
+            scale = max(1.0, min(6.0, scale))
+            image = pyautogui.screenshot(region=tuple(int(v) for v in region))
+            zoomed = image.resize(
+                (max(1, int(image.width * scale)), max(1, int(image.height * scale))),
+                Image.LANCZOS,
+            )
+            buffer = io.BytesIO()
+            zoomed.save(buffer, format="PNG")
+            payload = {"image": base64.b64encode(buffer.getvalue()).decode("ascii"),
+                       "width": zoomed.width, "height": zoomed.height, "scale": scale}
+            if args.get("ocr"):
+                payload["text"] = pytesseract.image_to_string(zoomed).strip()
+            print(json.dumps(payload))
+        except Exception as e:
+            print(json.dumps({"error": str(e)}))
+        return
+
     if action == "ocr_words":
         # Word-level OCR with boxes: lets an agent click visible text
         # ("the Save button says Save") instead of guessing pixels.

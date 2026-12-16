@@ -13,6 +13,7 @@ const desktopToolSpecs = [
   ['desktop_mouse_scroll', 'Scroll on the desktop.', { amount: { type: 'integer', default: -3 } }],
   ['desktop_mouse_drag', 'Drag the mouse from current position to target (or start from x,y).', { x: { type: 'integer' }, y: { type: 'integer' }, duration: { type: 'number', default: 0.5 }, button: { type: 'string', default: 'left' } }, ['x', 'y']],
   ['desktop_mouse_double_click', 'Double-click on the desktop.', { x: { type: 'integer' }, y: { type: 'integer' }, button: { type: 'string', default: 'left' } }],
+  ['desktop_zoom', 'Crop a screen region and upscale it (1–6x) so small UI text is readable; optional ocr=true also returns the text. Returns an image block plus {width, height, scale}.', { region: { type: 'array', items: { type: 'integer' }, description: '[x, y, width, height]' }, scale: { type: 'number', default: 2 }, ocr: { type: 'boolean', default: false } }, ['region']],
   ['desktop_wait_for_change', 'Block until the screen changes (or timeout). Polls a fresh capture and compares frame hashes, so an agent can wait for a page to load or a dialog to appear instead of sleeping blindly. Returns {changed, elapsed_ms, hash, frames}.', { region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to watch only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 250 } }],
   ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
   ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
@@ -308,6 +309,54 @@ export function filterOcrWords(words = [], { text, limit = 30 } = {}) {
     if (out.length >= Math.max(1, Number(limit) || 30)) break;
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Stale-target refusal and excluded processes
+// ---------------------------------------------------------------------------
+
+/**
+ * Compare what the caller expected to act on with what is actually in the
+ * accessibility tree now. Acting on a stale element_index is how agents click
+ * the wrong button after a UI change; refusing loudly is cheaper.
+ */
+export function staleTargetReason(expect = {}, actual = null) {
+  if (!actual) return 'element_index is not in the current accessibility tree (stale target)';
+  const wantLabel = expect.label;
+  if (wantLabel) {
+    const label = String(actual.label ?? '').toLowerCase();
+    if (!label.includes(String(wantLabel).toLowerCase())) {
+      return `expected a label containing "${wantLabel}" but element ${actual.element_index} is "${actual.label ?? ''}"`;
+    }
+  }
+  const wantRole = expect.role;
+  if (wantRole && String(actual.role ?? '').toLowerCase() !== String(wantRole).toLowerCase()) {
+    return `expected role ${wantRole} but element ${actual.element_index} is ${actual.role}`;
+  }
+  return null;
+}
+
+/**
+ * NEWEST_DC_EXCLUDE_PROCESSES="Slack,1Password" — apps an agent must not see or
+ * drive through the CUA path (matched on name or bundle id, case-insensitive).
+ */
+export function excludedProcesses(env = process.env) {
+  return String(env.NEWEST_DC_EXCLUDE_PROCESSES ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isExcludedApp(app, env = process.env) {
+  const list = excludedProcesses(env);
+  if (!list.length || !app) return null;
+  const names = [app.name, app.bundle_id, app.bundleId, app.process_name]
+    .filter(Boolean)
+    .map((value) => String(value).toLowerCase());
+  for (const rule of list) {
+    if (names.some((name) => name === rule || name.includes(rule))) return rule;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -677,6 +726,16 @@ export function createToolRegistry(backends = {}) {
       return jsonResult(payload);
     },
     desktop_wait_for_change: (args) => desktop.waitForChange(args ?? {}),
+    desktop_zoom: async (args) => {
+      const raw = await desktop.zoom({ region: args?.region, scale: args?.scale ?? 2, ocr: args?.ocr === true });
+      const payload = raw?.image ? raw : parseStructuredContent(raw);
+      if (!payload?.image) return raw.content ? raw : errorResult(payload?.error ?? 'zoom produced no image');
+      const content = [{ type: 'image', data: payload.image, mimeType: 'image/png' }];
+      const meta = { width: payload.width, height: payload.height, scale: payload.scale };
+      if (payload.text) meta.text = payload.text;
+      content.push({ type: 'text', text: JSON.stringify(meta) });
+      return { content };
+    },
     desktop_find_text: async (args) => {
       const raw = await desktop.ocrWords({
         region: args?.region,
@@ -734,7 +793,14 @@ export function createToolRegistry(backends = {}) {
     // -----------------------------------------------------------------------
     desktop_launch_app_cua: (args) => cua.launchApp(args ?? {}),
     desktop_ax_tree: async (args) => cua.axTree(args ?? {}),
-    desktop_list_apps: async (args) => cua.listApps(args ?? {}),
+    desktop_list_apps: async (args) => {
+      const raw = await cua.listApps(args ?? {});
+      const payload = parseStructuredContent(raw);
+      const apps = payload?.apps;
+      if (!Array.isArray(apps) || !excludedProcesses().length) return raw;
+      const kept = apps.filter((app) => !isExcludedApp(app));
+      return jsonResult({ ...payload, apps: kept, excluded: apps.length - kept.length });
+    },
     desktop_focus_app: async (args) => cua.focusApp(args ?? {}),
     desktop_find: async (args) => {
       const raw = await cua.axTree({
@@ -870,6 +936,45 @@ export function createToolRegistry(backends = {}) {
     }
     const confirmReason = confirmGateReason(target, args ?? {});
     if (confirmReason) return errorResult(`Blocked: ${confirmReason}`);
+
+    // Excluded processes: an agent must not drive (or read) an app the user
+    // listed in NEWEST_DC_EXCLUDE_PROCESSES.
+    if (excludedProcesses().length && Number.isInteger(Number(args?.pid)) && args?.pid !== undefined) {
+      try {
+        const listing = parseStructuredContent(await cua.listApps({}));
+        const app = (listing?.apps ?? []).find((entry) => Number(entry.pid) === Number(args.pid));
+        const rule = isExcludedApp(app);
+        if (rule) return errorResult(`Blocked: pid ${args.pid} (${app?.name ?? 'unknown app'}) matches NEWEST_DC_EXCLUDE_PROCESSES rule "${rule}"`);
+      } catch {
+        // Listing apps is best-effort: never block a call because the lookup failed.
+      }
+    }
+
+    // Stale-target refusal: when the caller says what it expects to click, check
+    // the live accessibility tree first instead of clicking whatever now sits at
+    // that element_index.
+    if ((target === 'desktop_click_element' || target === 'desktop_type_into' || target === 'desktop_drag_element')
+      && (args?.expect_label || args?.expect_role)) {
+      try {
+        const rawTree = await cua.axTree({ pid: args?.pid, window_id: args?.window_id, max_elements: 400 });
+        const tree = parseStructuredContent(rawTree);
+        const elements = tree?.window?.elements ?? tree?.elements ?? [];
+        const actual = (Array.isArray(elements) ? elements : [])
+          .find((element) => Number(element.element_index) === Number(args?.element_index))
+          ?? null;
+        const reason = staleTargetReason(
+          { label: args?.expect_label, role: args?.expect_role },
+          actual ? {
+            element_index: actual.element_index,
+            role: actual.role,
+            label: actual.label ?? actual.title ?? actual.value ?? actual.name ?? null,
+          } : null,
+        );
+        if (reason) return errorResult(`Refused (stale_target): ${reason}. Re-run desktop_find to get fresh handles.`);
+      } catch (error) {
+        return errorResult(`Blocked: could not verify the target element (${error?.message ?? error})`);
+      }
+    }
     if (dryRunEnabled(args) && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
       // Plan and report, never dispatch. Lets an agent rehearse an automation
       // (Freefall's dry-run idea) without moving the mouse or running shell.

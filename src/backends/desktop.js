@@ -398,6 +398,8 @@ export function createDesktopBackend(options = {}) {
       return imageResult(buffer.toString('base64'));
     },
 
+    async zoom(args = {}) { return jsonResult(await runPython('zoom', args)); },
+
     async waitForChange(args = {}) {
       const timeout = Math.max(0, Number(args.timeout ?? 10)) * 1000;
       const result = await waitForChangeFrames({

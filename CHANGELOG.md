@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.4.0] — 2026-12-16
+
+### Added
+- **`desktop_zoom`** — crop a screen region and upscale it 1–6x (LANCZOS) with
+  optional OCR; returns an image block plus `{width, height, scale, text}`.
+- **Stale-target refusal** — `expect_label` / `expect_role` on
+  `desktop_click_element`, `desktop_type_into` and `desktop_drag_element` make
+  the server check the live accessibility tree before acting and refuse with
+  `Refused (stale_target): …` on a mismatch (`staleTargetReason()` exported and
+  unit tested).
+- **`NEWEST_DC_EXCLUDE_PROCESSES`** — hide apps (name or bundle id) from
+  `desktop_list_apps`, which now reports how many were excluded, and refuse CUA
+  calls whose `pid` belongs to one of them.
+
+### Changed
+- Hermes plugin is 75 tools (`desktop_zoom` added to `readonly`).
+- Tool count is 105 (64 desktop, 11 Android, 3 diagnostics, 27 aliases).
+- README documents how to start the CUA driver daemon; with `cua-driver serve`
+  running the CUA path is live.
+
+### Tested
+- **171 Node tests pass, 0 fail, 0 skipped** — the 9 previously skipped CUA
+  tests now run against the live daemon (`node --test test/cua.test.js` →
+  64 pass).
+- Live: `desktop_list_apps` returned real apps; `desktop_find` on Hermes
+  scanned 262 elements and found 3 handles for "Search"; `desktop_zoom` on a
+  700×120 region returned a 2800×480 image block plus OCR text;
+  `desktop_click_element(expect_label:"Definitely Not This")` was refused with
+  `Refused (stale_target): expected a label containing "Definitely Not This" but
+  element 26 is "Search chats"`.
+
+
 ## [1.3.0] — 2026-12-16
 
 Agent-loop and transport upgrades, drawn from Freefall plus the current
