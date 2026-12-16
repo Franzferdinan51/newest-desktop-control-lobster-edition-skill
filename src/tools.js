@@ -88,7 +88,7 @@ const cuaToolSpecs = [
   ],
   [
     'desktop_focus_app',
-    'Route input to a background app without stealing focus. On macOS this is implicit (CGEventPostToPid reaches backgrounded apps); this tool resolves pid and calls bring_to_front for parity.',
+    'Resolve an app name to a pid and bring it to the front (cua-driver bring_to_front). This DOES take keyboard focus — the other CUA tools work in the background without it.',
     {
       pid: { type: 'integer' },
       name: { type: 'string', description: 'App name (resolved to pid automatically).' },
@@ -221,6 +221,65 @@ function toolSpec(name, description, properties = {}, required = []) {
   return { name, description, inputSchema: { type: 'object', properties, required } };
 }
 
+/**
+ * Pull the structured JSON payload out of an MCP tool result.
+ *
+ * Backends answer with `{content: [{type:'text', text: '<json>'}]}` (sometimes
+ * followed by an image block). Callers that need the fields must parse the
+ * text block; reading properties off the result object yields undefined.
+ */
+export function parseStructuredContent(result) {
+  const text = (result?.content ?? []).find((block) => block?.type === 'text')?.text;
+  if (typeof text !== 'string' || !text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function typeOfValue(value) {
+  if (Array.isArray(value)) return 'array';
+  if (value === null) return 'null';
+  if (Number.isInteger(value)) return 'integer';
+  return typeof value;
+}
+
+function matchesType(value, expected) {
+  const actual = typeOfValue(value);
+  if (expected === 'number') return actual === 'number' || actual === 'integer';
+  if (expected === 'integer') return actual === 'integer';
+  return actual === expected;
+}
+
+/**
+ * Enforce the declared inputSchema (required fields + primitive types) before
+ * dispatch, so a missing `keys` array surfaces as a clear argument error
+ * instead of a downstream TypeError.
+ */
+export function validateToolArgs(spec, args = {}) {
+  if (!spec?.inputSchema) return null;
+  const { properties = {}, required = [] } = spec.inputSchema;
+  for (const key of required) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') {
+      return `missing required argument '${key}'`;
+    }
+  }
+  for (const [key, schema] of Object.entries(properties)) {
+    const value = args[key];
+    if (value === undefined || schema?.type === undefined) continue;
+    if (!matchesType(value, schema.type)) {
+      return `argument '${key}' must be ${schema.type}, got ${typeOfValue(value)}`;
+    }
+    if (schema.type === 'array' && schema.items?.type) {
+      const bad = value.findIndex((item) => !matchesType(item, schema.items.type));
+      if (bad !== -1) return `argument '${key}[${bad}]' must be ${schema.items.type}`;
+    }
+  }
+  return null;
+}
+
 export function createToolRegistry(backends = {}) {
   const desktop = backends.desktop ?? createDesktopBackend();
   const android = backends.android ?? createAndroidBackend();
@@ -308,13 +367,18 @@ export function createToolRegistry(backends = {}) {
       if (args?.capture_after) {
         try {
           const after = await cua.somCapture({ pid: args.pid, window_id: args.window_id, max_elements: 50, max_depth: 5 });
-          return {
-            ...result,
-            content: [
-              ...(result.content ?? []),
-              { type: 'text', text: JSON.stringify({ capture_after: { elements: after.elements?.slice(0, 20), title: after.title } }) },
-            ],
+          // somCapture answers with an MCP result whose structured fields live
+          // inside the JSON text content (plus an image block for the SOM
+          // screenshot). Reading `after.elements` off the result object always
+          // produced `{}` — parse the text block instead.
+          const snapshot = parseStructuredContent(after);
+          const captureAfter = {
+            elements: Array.isArray(snapshot.elements) ? snapshot.elements.slice(0, 20) : undefined,
+            title: snapshot.title,
+            count: snapshot.count,
           };
+          const extra = [{ type: 'text', text: JSON.stringify({ capture_after: captureAfter }) }];
+          return { ...result, content: [...(result.content ?? []), ...extra] };
         } catch {
           return result;
         }
@@ -378,6 +442,9 @@ export function createToolRegistry(backends = {}) {
       const target = aliasMap[name] ?? name;
       const handler = handlers[target];
       if (!handler) return errorResult(`Unknown tool: ${name}`);
+      const spec = specs.find((entry) => entry.name === target);
+      const invalid = validateToolArgs(spec, args ?? {});
+      if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
       try {
         const result = await handler(args);
         return result ?? { content: [] };

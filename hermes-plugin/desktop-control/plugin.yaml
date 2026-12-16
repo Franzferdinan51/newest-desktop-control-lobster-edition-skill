@@ -1,0 +1,125 @@
+name: desktop-control
+version: 0.1.0
+description: >-
+  Newest Desktop Control for Hermes: drives the Node stdio MCP
+  server in desktop-control-lobster-edition-skill (desktop, CUA
+  accessibility, Android and Codex backends) without reimplementing
+  any backend. Read-only desktop/CUA/Android tools are on by
+  default; input tools (mouse, keyboard, clicks, typing) need
+  allow_input_tools and the 'act' group, and shell/file-write/
+  kill tools need allow_dangerous_tools and the 'dangerous' group.
+author: Franzferdinan51
+license: MIT
+kind: standalone
+manifest_version: 2
+api_version: 1
+tags: [desktop-control, computer-use, cua, accessibility, android, macos, mcp]
+provides_tools:
+  - desktop_screenshot
+  - desktop_get_screen_size
+  - desktop_get_monitors
+  - desktop_cursor_position
+  - desktop_get_active_window
+  - desktop_get_all_windows
+  - desktop_window_list
+  - desktop_get_window_info
+  - desktop_ocr
+  - desktop_clipboard_read
+  - desktop_get_pixel_color
+  - desktop_list_processes
+  - desktop_screenshot_window
+  - desktop_find_image
+  - desktop_wait
+  - desktop_file_read
+  - backend_status
+  - permissions_check
+  - desktop_ax_tree
+  - desktop_list_apps
+  - desktop_som_capture
+  - desktop_screenshot_prompt_guard
+  - desktop_evict_screenshots
+  - android_devices
+  - android_screenshot
+  - android_screen_size
+  - android_current_activity
+  - android_ui_dump
+  - android_logcat
+  - desktop_mouse_move
+  - desktop_mouse_click
+  - desktop_mouse_double_click
+  - desktop_mouse_right_click
+  - desktop_mouse_middle_click
+  - desktop_mouse_hover
+  - desktop_mouse_scroll
+  - desktop_scroll_direction
+  - desktop_mouse_drag
+  - desktop_keyboard_type
+  - desktop_keyboard_press
+  - desktop_keyboard_hotkey
+  - desktop_keyboard
+  - desktop_key_down
+  - desktop_key_up
+  - desktop_clipboard_write
+  - desktop_launch_app
+  - desktop_window_activate
+  - desktop_focus_window
+  - desktop_minimize_window
+  - desktop_maximize_window
+  - desktop_restore_window
+  - desktop_close_window
+  - desktop_move_window
+  - desktop_resize_window
+  - desktop_launch_app_cua
+  - desktop_focus_app
+  - desktop_click_element
+  - desktop_drag_element
+  - desktop_type_into
+  - desktop_key_combo
+  - desktop_kill_app
+  - android_tap
+  - android_swipe
+  - android_text
+  - android_key
+  - android_launch_app
+  - desktop_terminal
+  - desktop_run_script
+  - desktop_file_write
+  - desktop_kill_process
+provides_hooks: []
+requires_env: []
+config_schema:
+  desktop_control_repo:
+    type: str
+    default: "/Users/duckets/desktop-control-lobster-edition-skill"
+    label: "Desktop-control repo folder"
+    description: "Folder with the desktop-control repo (src/server.js). Env override: DESKTOP_CONTROL_REPO."
+  node_path:
+    type: str
+    default: "node"
+    label: "Node binary"
+    description: "Node executable used to run src/server.js (name on PATH or absolute path). Env override: DESKTOP_CONTROL_NODE."
+  server_path:
+    type: str
+    default: ""
+    label: "MCP server entry (optional)"
+    description: "Override path to src/server.js. Empty means <desktop_control_repo>/src/server.js. Env override: DESKTOP_CONTROL_SERVER."
+  enabled_tool_groups:
+    type: str
+    default: "readonly,cua_read,android_read"
+    label: "Enabled tool groups"
+    description: "Comma-separated subset of: readonly, cua_read, android_read, act, dangerous. Env override: DESKTOP_CONTROL_TOOL_GROUPS."
+  allow_input_tools:
+    type: bool
+    default: false
+    label: "Allow input tools (act group)"
+    description: "Master switch for mouse/keyboard/click/typing/launch/window-mutation tools. They stay off unless this is true AND the act group is enabled."
+  allow_dangerous_tools:
+    type: bool
+    default: false
+    label: "Allow dangerous tools"
+    description: "Master switch for desktop_terminal, desktop_run_script, desktop_file_write and desktop_kill_process. Off unless true AND the dangerous group is enabled."
+  request_timeout_s:
+    type: int
+    default: 60
+    label: "Request timeout (seconds)"
+    description: "How long one tool call waits for the Node MCP server to answer."

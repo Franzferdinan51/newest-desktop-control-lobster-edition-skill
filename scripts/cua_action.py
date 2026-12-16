@@ -356,7 +356,12 @@ ACTIONS = {
 
 
 def main():
-    request = json.loads(sys.stdin.read() or "{}")
+    # sys.stdin.buffer.read() is the reliable path on Windows (see
+    # pyautogui_action.py): text mode can come back empty from a Node pipe.
+    raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read()
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    request = json.loads(raw or "{}")
     action = request.get("action")
     args = request.get("args") or {}
     if action not in ACTIONS:

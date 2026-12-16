@@ -610,3 +610,33 @@ test('desktop_evict_screenshots defaults to keep_last_n=5', async () => {
   assert.equal(parsed.kept.length, 5);
   assert.equal(parsed.evicted.length, 10);
 });
+
+// ---------------------------------------------------------------------------
+// som_capture result shape (audit finding: image was dropped by MCP clients)
+// ---------------------------------------------------------------------------
+
+test('shapeSomCapture emits the screenshot as an image content block', async () => {
+  const { shapeSomCapture } = await import('../src/backends/cua.js');
+  const shaped = shapeSomCapture({
+    title: 'Blender',
+    count: 2,
+    window_id: 42,
+    elements: [{ element_index: 0, role: 'AXButton', label: 'Render' }],
+    tree_markdown: '- AXButton Render',
+    image: 'aGVsbG8=',
+  });
+  const images = shaped.content.filter((block) => block.type === 'image');
+  assert.equal(images.length, 1, 'som_capture must return exactly one image content block');
+  assert.equal(images[0].data, 'aGVsbG8=');
+  assert.equal(images[0].mimeType, 'image/png');
+  assert.equal(shaped._image, undefined, 'no non-standard top-level image field');
+  const text = JSON.parse(shaped.content[0].text);
+  assert.equal(text.count, 2);
+  assert.equal(text.elements[0].label, 'Render');
+});
+
+test('shapeSomCapture omits the image block when the driver returned none', async () => {
+  const { shapeSomCapture } = await import('../src/backends/cua.js');
+  const shaped = shapeSomCapture({ title: 'No image', count: 0, elements: [], tree_markdown: '' });
+  assert.equal(shaped.content.filter((block) => block.type === 'image').length, 0);
+});

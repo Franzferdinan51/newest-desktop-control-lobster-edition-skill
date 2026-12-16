@@ -158,6 +158,29 @@ export function scanForPromptInjection(text = '') {
   return { safe: reasons.length === 0, reasons };
 }
 
+/**
+ * Turn a cua-driver som_capture payload into an MCP tool result.
+ *
+ * MCP clients only read `content`. The SOM screenshot used to ride on a
+ * non-standard top-level `_image` field, so it never reached the model — and
+ * the labelled image is the whole point of som_capture. It is now emitted as a
+ * real image content block next to the JSON text.
+ */
+export function shapeSomCapture(result = {}) {
+  const text = jsonResult({
+    title: result.title,
+    count: result.count,
+    window_id: result.window_id,
+    elements: result.elements,
+    tree_markdown: result.tree_markdown,
+  });
+  const content = [...text.content];
+  if (typeof result.image === 'string' && result.image) {
+    content.push({ type: 'image', data: result.image, mimeType: 'image/png' });
+  }
+  return { ...text, content };
+}
+
 export function createCuaBackend(options = {}) {
   const platform = options.platform ?? process.platform;
 
@@ -224,17 +247,7 @@ export function createCuaBackend(options = {}) {
     },
 
     async somCapture(args = {}) {
-      const result = await runCuaAction('som_capture', args);
-      return {
-        ...jsonResult({
-          title: result.title,
-          count: result.count,
-          window_id: result.window_id,
-          elements: result.elements,
-          tree_markdown: result.tree_markdown,
-        }),
-        _image: result.image,
-      };
+      return shapeSomCapture(await runCuaAction('som_capture', args));
     },
 
     async clickElement(args = {}) {

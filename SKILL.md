@@ -1,103 +1,164 @@
 ---
-name: desktop-control-lobster
-description: Desktop and Android control via MCP gateway — screenshots, mouse, keyboard, clipboard, screen, pixel, app launch, terminal, file, window activation, and ADB controls.
+name: desktop-control
+description: "Desktop, CUA and Android control via the Newest Desktop Control MCP server."
+version: 1.1.0
+author: Franzferdinan51
+license: MIT
 metadata:
-  openclaw:
+  hermes:
+    tags: [desktop, computer-use, cua, accessibility, android, adb, mcp, macos]
     requires:
       bins: ["node"]
-      python: ["pyautogui", "pillow", "pygetwindow", "pytesseract", "screeninfo", "psutil"]
-    install:
-      - id: node
-        kind: node
-        package: newest-desktop-control
+      python: ["pyautogui", "pillow", "pytesseract", "screeninfo", "psutil"]
     mcp:
       command: node
       args:
         - "{SKILL_DIR}/src/server.js"
       transport: stdio
-      install_hint: |
-        Run `bash scripts/install.sh` from the repo root. It detects the OS,
-        installs the Python dependencies, runs the smoke tests, and prints
-        a ready-to-paste MCP config snippet for OpenClaw, Hermes Agent,
-        Codex CLI, Claude Desktop, or any raw MCP client.
-
-        For a one-liner per agent framework:
-          npm run setup:openclaw
-          npm run setup:hermes
-          npm run setup:codex
-          npm run setup:claude-desktop
-          npm run setup:all
 ---
 
-# Desktop Control (Lobster Edition)
+# Desktop Control (Newest Desktop Control)
 
-Consolidated MCP gateway for desktop and Android control across macOS, Linux, Windows, and Android devices.
+One MCP server for agent control of a real desktop: screenshots, mouse and
+keyboard, native window management, clipboard, OCR, plus an optional
+accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-## Usage
+59 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
+100 tools in `tools/list`. Read-only tools never touch the cursor; input and
+shell tools are meant to be gated by the client (the bundled Hermes plugin does
+that for you).
 
-### Quick install (any agent framework)
+## Hermes Agent
+
+Two ways in — pick one:
+
+### 1. Hermes plugin (recommended, gated)
+
+```bash
+cp -R hermes-plugin/desktop-control ~/.hermes/plugins/desktop-control
+hermes plugins validate ~/.hermes/plugins/desktop-control
+hermes plugins enable desktop-control
+```
+
+The plugin forwards each call over stdio to `src/server.js` (no backend logic in
+the plugin) and gates the tool set:
+
+| Group | Tools | Default |
+|---|---|---|
+| `readonly` | screenshots, windows, OCR, clipboard read, pixel, processes, `backend_status`, `permissions_check` | on |
+| `cua_read` | AX tree, app list, SOM capture, prompt guard, evict | on |
+| `android_read` | devices, screenshot, screen size, activity, UI dump, logcat | on |
+| `act` | mouse, keyboard, clipboard write, launch, window moves, CUA clicks, Android input | **off** — needs `allow_input_tools=true` + group `act` |
+| `dangerous` | `desktop_terminal`, `desktop_run_script`, `desktop_file_write`, `desktop_kill_process` | **off** — needs `allow_dangerous_tools=true` + group `dangerous` |
+
+Config keys: `desktop_control_repo`, `node_path`, `server_path`,
+`enabled_tool_groups`, `allow_input_tools`, `allow_dangerous_tools`,
+`request_timeout_s`.
+
+### 2. Plain MCP server registration
+
+```bash
+hermes mcp add desktop-control -- node /abs/path/to/src/server.js
+hermes mcp list                      # should show desktop-control enabled
+hermes mcp test desktop-control      # probes tools/list
+```
+
+`node scripts/setup-config.js hermes` prints both the command and the
+`mcp_servers:` block for `~/.hermes/config.yaml`.
+
+## Install and verify
+
 ```bash
 git clone https://github.com/Franzferdinan51/desktop-control-lobster-edition-skill.git
 cd desktop-control-lobster-edition-skill
-bash scripts/install.sh --target hermes
+bash scripts/install.sh              # creates .venv, installs deps, runs tests, prints the Hermes config
+bash scripts/check.sh                # health check (0 ok, 1 required fail, 2 optional only)
+npm test                             # node --test
 ```
 
-The installer detects your OS, installs Python dependencies, runs the test
-suite, and prints a ready-to-paste MCP config snippet.
+`install.sh` installs the Python helpers into a repo-local `.venv` and never
+touches the system Python. Interpreter resolution is
+`NEWEST_DC_PYTHON` → `<repo>/.venv` → platform default (`src/python.js`), and
+both backends plus `check.sh` follow the same order.
 
-### One-liner per framework
-```bash
-npm run setup:openclaw         # OpenClaw / DuckBot / generic gateway
-npm run setup:hermes           # Hermes Agent (NousResearch)
-npm run setup:codex            # OpenAI Codex CLI (TOML block)
-npm run setup:claude-desktop   # Anthropic Claude Desktop
-npm run setup:all              # every target at once
-```
+Other config targets: `npm run setup:codex`, `setup:claude-desktop`,
+`setup:all`, and the legacy `setup:openclaw` (JSON for a generic gateway).
 
-### Via mcporter
-```bash
-mcporter list desktop-control
-mcporter call desktop-control.desktop_screenshot
-mcporter call desktop-control.desktop_mouse_click x=100 y=200 button=left
-```
+## Interpreter, CUA and Android notes
 
-### Direct MCP (stdio)
-```bash
-node src/server.js
-```
+- **Python helpers** (`scripts/pyautogui_action.py`, `scripts/cua_action.py`)
+  drive mouse, keyboard, OCR, pixel and monitor calls. Missing `pyautogui`
+  shows up as `backend_status.desktop.detail.pyautogui = false` and a traceback
+  from those tools; `check.sh` reports it as an optional check (exit 2).
+- **CUA backend** wraps `cua-driver`, a *daemon*: installed ≠ running.
+  `cuaDaemonState()`/`backend_status` report `running | socket-missing |
+  stale-pid`; start it with the `start_hint` (`cua-driver serve --socket ...`).
+  Grant Accessibility + Screen Recording to `/Applications/CuaDriver.app`.
+- **Android** needs `adb` on PATH and a device with USB debugging (or an
+  emulator). Without it `android_*` tools fail with the adb error.
 
-## Tool Groups
+## Tool groups
 
-### Desktop (20 tools)
-- **Screenshots:** `desktop_screenshot`
-- **Mouse:** `desktop_mouse_move`, `desktop_mouse_click`, `desktop_mouse_scroll`
-- **Keyboard:** `desktop_keyboard_type`, `desktop_keyboard_press`, `desktop_keyboard_hotkey`, `desktop_keyboard`
-- **Screen info:** `desktop_cursor_position`, `desktop_get_screen_size`, `desktop_get_pixel_color`
-- **Clipboard:** `desktop_clipboard_read`, `desktop_clipboard_write`
-- **Apps/Windows:** `desktop_launch_app`, `desktop_window_list`, `desktop_window_activate`
-- **System:** `desktop_run_script`, `desktop_file_read`, `desktop_file_write`, `desktop_terminal`
-- **Game:** `desktop_rs_lookup`
+### Desktop — read
 
-### Android (11 tools) — requires ADB
-- `android_devices`, `android_screenshot`, `android_screen_size`
-- `android_current_activity`, `android_tap`, `android_swipe`
-- `android_text`, `android_key`, `android_launch_app`
-- `android_ui_dump`, `android_logcat`
+`desktop_screenshot`, `desktop_screenshot_window`, `desktop_get_screen_size`,
+`desktop_get_monitors`, `desktop_cursor_position`, `desktop_get_pixel_color`,
+`desktop_get_active_window`, `desktop_get_all_windows`, `desktop_window_list`,
+`desktop_get_window_info`, `desktop_ocr`, `desktop_clipboard_read`,
+`desktop_find_image`, `desktop_wait_for_image`, `desktop_wait`,
+`desktop_list_processes`, `desktop_file_read`
+
+### Desktop — input and mutation
+
+`desktop_mouse_move`, `desktop_mouse_click`, `desktop_mouse_double_click`,
+`desktop_mouse_right_click`, `desktop_mouse_middle_click`, `desktop_mouse_hover`,
+`desktop_mouse_scroll`, `desktop_scroll_direction`, `desktop_mouse_drag`,
+`desktop_key_down`, `desktop_key_up`, `desktop_keyboard_type`,
+`desktop_keyboard_press`, `desktop_keyboard_hotkey`, `desktop_keyboard`,
+`desktop_clipboard_write`, `desktop_launch_app`, `desktop_window_activate`,
+`desktop_focus_window`, `desktop_minimize_window`, `desktop_maximize_window`,
+`desktop_restore_window`, `desktop_close_window`, `desktop_move_window`,
+`desktop_resize_window`
+
+### CUA (background, accessibility-driven)
+
+`desktop_ax_tree`, `desktop_list_apps`, `desktop_som_capture`,
+`desktop_click_element`, `desktop_drag_element`, `desktop_type_into`,
+`desktop_key_combo`, `desktop_focus_app`, `desktop_launch_app_cua`,
+`desktop_kill_app`, `desktop_screenshot_prompt_guard`, `desktop_evict_screenshots`
+
+### Execution (gate these)
+
+`desktop_terminal`, `desktop_run_script`, `desktop_file_write`,
+`desktop_kill_process`, `desktop_rs_lookup`
+
+### Android (ADB)
+
+`android_devices`, `android_screenshot`, `android_screen_size`,
+`android_current_activity`, `android_tap`, `android_swipe`, `android_text`,
+`android_key`, `android_launch_app`, `android_ui_dump`, `android_logcat`
 
 ### Diagnostics
-- `backend_status`, `codex_mcp_config`, `permissions_check`
 
-## Compatibility Aliases
-Older tool names still work: `screenshot`, `mouse_click`, `keyboard`, `computer_use_*`, etc.
+`backend_status`, `permissions_check`, `codex_mcp_config`
+
+### Compatibility aliases
+
+Older prompts still work: `mouse_click`, `keyboard`, `launch_app`,
+`terminal`, `computer_use_*`, … Bare `screenshot` routes if called directly but
+is hidden from `tools/list` (browser MCP servers already own that name).
 
 ## Requirements
-- Node.js 18+
-- Python 3 + PyAutoGUI + Pillow (for mouse/keyboard/pixel/screenshot actions)
-- ADB (optional, for Android controls)
 
-## Windows Notes
-- Clipboard uses PowerShell
-- App launch uses `cmd.exe start`
-- Window list uses PowerShell `Get-Process`
-- Window activation uses `SetForegroundWindow` via PowerShell
-- Server auto-detects `python` on Windows (vs `python3` on macOS/Linux)
+- Node.js 18+ (no npm dependencies)
+- Python 3.9+ with `requirements.txt` installed in the repo `.venv`
+- `cua-driver` (optional) for the CUA tools; must be *running*
+- `adb` (optional) for Android
+
+## Safety
+
+The server can move the real mouse, type, write files, run shell commands and
+kill processes. It is an OS-account-level trust boundary, not a sandbox. Use the
+Hermes plugin's groups/flags, or `hermes mcp` tool selection, so an agent never
+gets `dangerous` tools by default. `desktop_kill_app` hard-blocks pid 1,
+`launchd`, `WindowServer`, `loginwindow` and any pid < 50.

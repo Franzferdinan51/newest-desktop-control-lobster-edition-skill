@@ -20,7 +20,11 @@ const registry = createToolRegistry({
 
 if (process.argv.includes('--status')) {
   const result = await registry.callTool('backend_status', {});
-  process.stdout.write(`${result.content?.[0]?.text ?? '{}'}\n`);
+  // Wait for the write to flush before exiting: process.exit() truncates
+  // pending stdout on a pipe and `npm run status` would parse half a JSON doc.
+  await new Promise((resolve) => {
+    process.stdout.write(`${result.content?.[0]?.text ?? '{}'}\n`, resolve);
+  });
   process.exit(0);
 }
 
@@ -29,11 +33,24 @@ function send(message) {
 }
 
 const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([DEFAULT_PROTOCOL_VERSION, '2025-03-26', '2024-11-05']);
+const MAX_LINE_BYTES = 1024 * 1024;
+
+/**
+ * A JSON-RPC notification carries no id and must never be answered. Requests
+ * (id present) get an error response.
+ */
+function sendError(id, code, message) {
+  if (id === undefined) return;
+  send({ jsonrpc: '2.0', id, error: { code, message } });
+}
 
 async function handle(request) {
   const id = request.id;
   if (request.method === 'initialize') {
-    const protocolVersion = request.params?.protocolVersion ?? DEFAULT_PROTOCOL_VERSION;
+    // Negotiate: echo the client's version only when we actually support it.
+    const requested = request.params?.protocolVersion;
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : DEFAULT_PROTOCOL_VERSION;
     send({
       jsonrpc: '2.0',
       id,
@@ -63,11 +80,11 @@ async function handle(request) {
   if (request.method === 'tools/call') {
     const { name, arguments: args = {} } = request.params ?? {};
     if (typeof name !== 'string' || !name) {
-      send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'tools/call requires params.name' } });
+      sendError(id, -32602, 'tools/call requires params.name');
       return;
     }
     if (args !== null && typeof args !== 'object') {
-      send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'tools/call params.arguments must be an object' } });
+      sendError(id, -32602, 'tools/call params.arguments must be an object');
       return;
     }
     const result = await registry.callTool(name, args ?? {});
@@ -89,17 +106,27 @@ async function handle(request) {
 
   if (request.method?.startsWith('notifications/')) return;
 
-  send({
-    jsonrpc: '2.0',
-    id,
-    error: { code: -32601, message: `Method not found: ${request.method}` },
-  });
+  sendError(id, -32601, `Method not found: ${request.method}`);
 }
+
+// A client that never sends a newline would otherwise grow the buffer until
+// the process dies. Frame size is capped instead.
+process.on('uncaughtException', (error) => {
+  process.stderr.write(`[newest-desktop-control] uncaught: ${error?.stack ?? error}\n`);
+});
+process.on('unhandledRejection', (reason) => {
+  process.stderr.write(`[newest-desktop-control] unhandled rejection: ${reason?.stack ?? reason}\n`);
+});
 
 let buffer = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buffer += chunk;
+  if (buffer.length > MAX_LINE_BYTES && buffer.indexOf('\n') === -1) {
+    send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: `Frame exceeds ${MAX_LINE_BYTES} bytes` } });
+    buffer = '';
+    return;
+  }
   while (true) {
     const newline = buffer.indexOf('\n');
     if (newline === -1) break;
@@ -116,11 +143,7 @@ process.stdin.on('data', (chunk) => {
     }
 
     void handle(request).catch((error) => {
-      send({
-        jsonrpc: '2.0',
-        id: request?.id ?? null,
-        error: { code: -32603, message: error?.message ?? 'Internal error' },
-      });
+      sendError(request?.id === undefined ? undefined : (request?.id ?? null), -32603, error?.message ?? 'Internal error');
     });
   }
 });

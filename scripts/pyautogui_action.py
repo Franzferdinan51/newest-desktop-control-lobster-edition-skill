@@ -20,6 +20,28 @@ def main():
     pyautogui.FAILSAFE = False
     pyautogui.PAUSE = 0
 
+    # confidence= requires OpenCV. Without it pyautogui raises
+    # NotImplementedError, so template matching must fall back to exact match
+    # instead of failing outright.
+    try:
+        import cv2  # noqa: F401
+        HAS_OPENCV = True
+    except Exception:
+        HAS_OPENCV = False
+
+    NOT_FOUND = getattr(pyautogui, "ImageNotFoundException", None)
+
+    def locate(image_path, confidence):
+        """Return a Box or None (not found). Raises on real errors."""
+        try:
+            if HAS_OPENCV:
+                return pyautogui.locateOnScreen(image_path, confidence=confidence)
+            return pyautogui.locateOnScreen(image_path)
+        except Exception as exc:
+            if NOT_FOUND is not None and isinstance(exc, NOT_FOUND):
+                return None
+            raise
+
     if action == "screenshot":
         region = args.get("region")
         image = pyautogui.screenshot(region=tuple(region) if region else None)
@@ -161,16 +183,16 @@ def main():
             confidence = float(args.get("confidence", 0.9))
             start = time.monotonic()
             while time.monotonic() - start < timeout:
-                try:
-                    loc = pyautogui.locateOnScreen(image_path, confidence=confidence)
-                    if loc:
-                        center = pyautogui.center(loc)
-                        print(json.dumps({"found": True, "x": center.x, "y": center.y}))
-                        return
-                except Exception:
-                    pass
+                # A bare `except: pass` hid missing-OpenCV and bad-template
+                # errors and polled until timeout reporting found:false. Only
+                # "not on screen yet" is retried now; real errors surface.
+                loc = locate(image_path, confidence)
+                if loc:
+                    center = pyautogui.center(loc)
+                    print(json.dumps({"found": True, "x": center.x, "y": center.y}))
+                    return
                 time.sleep(0.5)
-            print(json.dumps({"found": False}))
+            print(json.dumps({"found": False, "confidence_ignored": not HAS_OPENCV}))
         except Exception as e:
             print(json.dumps({"error": str(e), "found": False}))
         return
@@ -232,6 +254,50 @@ def main():
         return
 
     if action == "get_active_window":
+        # pygetwindow is Windows-only, so on macOS/Linux this tool used to
+        # answer {title: null, note: "pygetwindow not installed"} — broken on
+        # the primary host. Use the platform's own frontmost-app query instead.
+        import platform
+        import subprocess
+
+        system = platform.system()
+        if system == "Darwin":
+            script = (
+                'tell application "System Events" to tell (first application process whose frontmost is true) '
+                'to return (name as text) & "||" & (bundle identifier as text)'
+            )
+            try:
+                out = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=5)
+                name, _, bundle = (out.stdout or "").strip().partition("||")
+                if out.returncode == 0 and name:
+                    geometry = {}
+                    geo = (
+                        'tell application "System Events" to tell (first application process whose frontmost is true) '
+                        'to tell (first window whose subrole is "AXStandardWindow") '
+                        'to return (position as text) & "||" & (size as text)'
+                    )
+                    g = subprocess.run(["osascript", "-e", geo], capture_output=True, text=True, timeout=5)
+                    if g.returncode == 0 and "||" in (g.stdout or ""):
+                        pos, _, size = g.stdout.strip().partition("||")
+                        try:
+                            left, top = [int(float(v)) for v in pos.strip("{} ").split(",")]
+                            width, height = [int(float(v)) for v in size.strip("{} ").split(",")]
+                            geometry = {"left": left, "top": top, "width": width, "height": height}
+                        except Exception:
+                            geometry = {}
+                    print(json.dumps({"title": name, "app": name, "bundle_id": bundle or None, **geometry}))
+                    return
+            except Exception as exc:
+                print(json.dumps({"title": None, "error": str(exc)}))
+                return
+        elif system == "Linux":
+            try:
+                out = subprocess.run(["xdotool", "getactivewindow", "getwindowname"], capture_output=True, text=True, timeout=5)
+                if out.returncode == 0 and out.stdout.strip():
+                    print(json.dumps({"title": out.stdout.strip()}))
+                    return
+            except Exception:
+                pass
         try:
             import pygetwindow as gw
             win = gw.getActiveWindow()
@@ -239,8 +305,8 @@ def main():
                 print(json.dumps({"title": win.title, "left": win.left, "top": win.top, "width": win.width, "height": win.height}))
             else:
                 print(json.dumps({"title": None}))
-        except Exception:
-            print(json.dumps({"title": None, "note": "pygetwindow not installed"}))
+        except Exception as exc:
+            print(json.dumps({"title": None, "error": str(exc)}))
         return
 
     if action == "find_image":
@@ -250,7 +316,7 @@ def main():
                 print(json.dumps({"error": "image_path required"}))
                 return
             confidence = float(args.get("confidence", 0.9))
-            location = pyautogui.locateOnScreen(image_path, confidence=confidence)
+            location = locate(image_path, confidence)
             if location:
                 center = pyautogui.center(location)
                 print(json.dumps({
@@ -376,15 +442,35 @@ def main():
         return
 
     if action == "kill_process":
+        # Same guard as desktop_kill_app: pid 0/falsy used to report ok:True
+        # without killing anything, and reserved system pids were unprotected.
         try:
             import psutil
             pid = args.get("pid")
-            if pid:
-                p = psutil.Process(int(pid))
-                p.terminate()
-            print(json.dumps({"ok": True}))
+            try:
+                pid = int(pid)
+            except (TypeError, ValueError):
+                print(json.dumps({"error": "invalid_pid", "ok": False}))
+                return
+            if pid <= 0:
+                print(json.dumps({"error": "invalid_pid", "ok": False}))
+                return
+            if pid < 50:
+                print(json.dumps({"error": "kill blocked: reserved_system_pid", "ok": False, "pid": pid}))
+                return
+            try:
+                name = psutil.Process(pid).name()
+            except Exception:
+                name = None
+            protected = {"launchd", "WindowServer", "loginwindow"}
+            if name in protected:
+                print(json.dumps({"error": f"kill blocked: protected_process ({name})", "ok": False, "pid": pid}))
+                return
+            p = psutil.Process(pid)
+            p.terminate()
+            print(json.dumps({"ok": True, "pid": pid, "name": name}))
         except Exception as e:
-            print(json.dumps({"error": str(e)}))
+            print(json.dumps({"error": str(e), "ok": False}))
         return
 
     raise SystemExit(f"unknown action: {action}")

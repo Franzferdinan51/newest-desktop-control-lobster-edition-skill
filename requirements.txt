@@ -4,3 +4,5 @@ pygetwindow; platform_system == "Windows"
 pytesseract
 screeninfo
 psutil
+# optional: enables confidence-based template matching in find_image/wait_for_image
+opencv-python-headless

@@ -124,6 +124,7 @@ check_python_deps() {
   import_name() {
     case "$1" in
       Pillow) echo "PIL" ;;
+      opencv-python|opencv-python-headless|opencv-contrib-python) echo "cv2" ;;
       pytesseract|piteract) echo "pytesseract" ;;
       pyautogui) echo "pyautogui" ;;
       pygetwindow) echo "pygetwindow" ;;
