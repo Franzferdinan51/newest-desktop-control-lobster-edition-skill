@@ -92,13 +92,13 @@ test('click_element capture_after includes the follow-up snapshot', async () => 
 // --- process hardening -----------------------------------------------------
 
 test('runFileWithInput survives a child that exits before reading stdin (EPIPE)', async () => {
-  const result = await runFileWithInput('/bin/sh', ['-c', 'exit 0'], 'x'.repeat(512 * 1024), { timeout: 5000 });
+  const result = await runFileWithInput(process.execPath, ['-e', 'process.exit(0)'], 'x'.repeat(512 * 1024), { timeout: 5000 });
   assert.equal(result.stdout.length, 0);
 });
 
 test('runFileWithInput rejects when the helper floods past maxBuffer', async () => {
   await assert.rejects(
-    () => runFileWithInput('/bin/sh', ['-c', 'yes | head -c 4000000'], '', { timeout: 5000, maxBuffer: 1024 }),
+    () => runFileWithInput(process.execPath, ['-e', "process.stdout.write('x'.repeat(4000000))"], '', { timeout: 5000, maxBuffer: 1024 }),
     /more than 1024 bytes/,
   );
 });

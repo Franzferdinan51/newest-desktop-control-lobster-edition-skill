@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -51,7 +52,7 @@ test('setup-config.js hermes prints the hermes mcp add command and a config.yaml
 });
 
 test('setup-config.js defaults to the hermes target when no target is given with --out', () => {
-  const out = run(['--out', '/tmp/ndc-default-target-test.txt']);
+  const out = run(['--out', join(tmpdir(), 'ndc-default-target-test.txt')]);
   assert.match(out, /hermes mcp add desktop-control/);
 });
 

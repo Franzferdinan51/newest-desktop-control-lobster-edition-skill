@@ -1,9 +1,15 @@
 import test from 'node:test';
+
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+
+// check.sh is a bash script built on mktemp/awk: it only runs on POSIX hosts.
+const POSIX_SKIP = process.platform === 'win32' ? 'check.sh needs a POSIX shell (bash, mktemp)' : false;
+const posixTest = (name, fn) => test(name, { skip: POSIX_SKIP }, fn);
+
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
@@ -22,19 +28,19 @@ function runCheck(args = []) {
   });
 }
 
-test('check.sh exists and is executable', () => {
+posixTest('check.sh exists and is executable', () => {
   assert.ok(existsSync(CHECK_SH), `${CHECK_SH} should exist`);
   // spawnSync with bash doesn't strictly need executable bit, but the script's
   // shebang requires it for direct execution. Quick existence sanity.
 });
 
-test('check.sh --help exits 0 with usage', () => {
+posixTest('check.sh --help exits 0 with usage', () => {
   const r = runCheck(['--help']);
   assert.equal(r.status, 0, `check.sh --help exit=${r.status}, stderr=${r.stderr}`);
   assert.match(r.stdout, /Usage:|check.sh/);
 });
 
-test('check.sh --no-tests runs all required checks and exits 0 or 2', () => {
+posixTest('check.sh --no-tests runs all required checks and exits 0 or 2', () => {
   const r = runCheck(['--no-tests']);
   // Exit 0 = all pass, exit 2 = required pass + optional (adb) fail when no phone connected.
   assert.ok([0, 2].includes(r.status), `unexpected exit=${r.status}\nstdout=${r.stdout}\nstderr=${r.stderr}`);
@@ -48,7 +54,7 @@ test('check.sh --no-tests runs all required checks and exits 0 or 2', () => {
   assert.match(r.stdout, /server-status\s+\d+ backend\(s\) available/);
 });
 
-test('check.sh --json produces valid JSON with ok=true when required pass', () => {
+posixTest('check.sh --json produces valid JSON with ok=true when required pass', () => {
   const r = runCheck(['--json']);
   assert.ok([0, 2].includes(r.status), `unexpected exit=${r.status}`);
   // The --json flag should print only the JSON object (no header line).
@@ -64,7 +70,7 @@ test('check.sh --json produces valid JSON with ok=true when required pass', () =
   assert.equal(requiredFails.length, 0, `required failures: ${requiredFails.join(', ')}`);
 });
 
-test('check.sh runs cleanly even when no Android device is attached (regression)', () => {
+posixTest('check.sh runs cleanly even when no Android device is attached (regression)', () => {
   // Regression test for the bug where `grep -c 'device$'` returns exit 1 when
   // no matches are found, and `set -e` killed the whole script at check_adb.
   // We test by running with no devices attached (which is the common case on
@@ -73,7 +79,7 @@ test('check.sh runs cleanly even when no Android device is attached (regression)
   assert.match(r.stdout, /server-status/, 'script should reach server-status check (regression: died at adb)');
 });
 
-test('check.sh counts available backends correctly', () => {
+posixTest('check.sh counts available backends correctly', () => {
   // The server-status message should reflect actual available backend count,
   // not the hardcoded "all 3" wording from before CUA was added.
   const r = runCheck(['--no-tests']);
@@ -84,7 +90,7 @@ test('check.sh counts available backends correctly', () => {
   assert.ok(count <= 4, `at most 4 backends, got ${count}`);
 });
 
-test('check.sh --quiet only prints failures', () => {
+posixTest('check.sh --quiet only prints failures', () => {
   const r = runCheck(['--quiet', '--no-tests']);
   // Quiet mode: header is suppressed, only fail/warn rows print
   // In a healthy env with no device, output should be minimal
@@ -92,7 +98,7 @@ test('check.sh --quiet only prints failures', () => {
   assert.ok(!/✓ node/.test(r.stdout), 'quiet mode should not print success rows');
 });
 
-test('check.sh exit codes follow documented contract', () => {
+posixTest('check.sh exit codes follow documented contract', () => {
   // 0 = all pass (no phone expected to fail adb check)
   // 2 = required pass + optional fail (adb, when no device)
   // 1 = required fail

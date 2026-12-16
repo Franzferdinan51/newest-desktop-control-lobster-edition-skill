@@ -10,6 +10,13 @@
   PowerShell `Start-Process` launching, adb quoting and path/process handling.
   The matrix is now ubuntu + macos + windows.
 
+### Fixed
+- **Windows test compatibility** — the new Windows job found 5 failures, all test
+  harness assumptions rather than product bugs: the two `check.sh` tests are now
+  POSIX-gated (the checker is a bash script built on `mktemp`), the two
+  `runFileWithInput` tests spawn `process.execPath` instead of `/bin/sh`, and
+  `setup-config`'s `--out` test uses `os.tmpdir()` instead of `/tmp`.
+
 ### Tested
 - 176 Node tests pass locally, 0 skipped (new test drives `verify: true` through
   two uiautomator dumps with the injectable `runAdb`).
