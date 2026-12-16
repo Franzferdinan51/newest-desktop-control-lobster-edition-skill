@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageResult, jsonResult, textResult } from '../response.js';
 import { runFile, runFileWithInput } from '../process.js';
+import { resolvePythonCmd } from '../python.js';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -24,8 +25,11 @@ function resolveRsToolPath() {
 
 export { resolveRsToolPath, getDefaultRsToolPaths as DEFAULT_RS_TOOL_PATHS };
 
+// Interpreter resolution lives in ../python.js: NEWEST_DC_PYTHON wins, then a
+// repo-local .venv (what scripts/install.sh now creates), then the platform
+// default. Keeping it in one place stops the two backends from drifting apart.
 function pythonCmd(platform = process.platform) {
-  return platform === 'win32' ? 'python' : 'python3';
+  return resolvePythonCmd(platform);
 }
 
 function powershellEscape(value) {

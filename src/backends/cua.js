@@ -21,9 +21,10 @@
 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { runFile, runFileWithInput } from '../process.js';
+import { resolvePythonCmd } from '../python.js';
 import { imageResult, jsonResult, textResult } from '../response.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -42,8 +43,41 @@ export function resolveCuaDriverPath() {
   return getDefaultCuaDriverPaths().find((p) => existsSync(p)) ?? null;
 }
 
+/**
+ * cua-driver is a long-running daemon. The binary being installed says nothing
+ * about whether the daemon is up: the socket file lingers after the daemon
+ * dies, and every call then fails with "Cua Driver daemon is not running".
+ * These helpers report the real state so status(), error hints and the test
+ * suite can tell "not installed" apart from "installed but not serving".
+ */
+export function cuaDaemonPaths() {
+  const base = join(homedir(), 'Library', 'Caches', 'cua-driver');
+  return { socket: join(base, 'cua-driver.sock'), pidFile: join(base, 'cua-driver.pid') };
+}
+
+export function cuaDaemonState() {
+  const { socket, pidFile } = cuaDaemonPaths();
+  if (!existsSync(socket)) return { running: false, socket, pid: null, reason: 'socket-missing' };
+  let pid = null;
+  try {
+    const raw = readFileSync(pidFile, 'utf8').trim();
+    if (raw) pid = Number(raw);
+  } catch {
+    pid = null;
+  }
+  if (Number.isFinite(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0);
+      return { running: true, socket, pid, reason: null };
+    } catch {
+      return { running: false, socket, pid, reason: 'stale-pid' };
+    }
+  }
+  return { running: false, socket, pid: null, reason: 'no-pid-file' };
+}
+
 function pythonCmd(platform = process.platform) {
-  return platform === 'win32' ? 'python' : 'python3';
+  return resolvePythonCmd(platform);
 }
 
 async function runCuaAction(action, args = {}) {
@@ -147,6 +181,19 @@ export function createCuaBackend(options = {}) {
             ...detail,
             install_hint:
               '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/install.sh)"',
+          },
+        };
+      }
+      const daemon = cuaDaemonState();
+      detail.cua_daemon = daemon;
+      if (!daemon.running) {
+        return {
+          available: false,
+          detail: {
+            ...detail,
+            working: false,
+            error: `cua-driver daemon is not running (${daemon.reason})`,
+            start_hint: `cua-driver serve --socket ${daemon.socket}`,
           },
         };
       }

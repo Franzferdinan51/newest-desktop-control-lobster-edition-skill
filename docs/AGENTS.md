@@ -103,6 +103,10 @@ equivalents automatically:
 - `computer_use_screenshot`, `computer_use_mouse_*`, `computer_use_keyboard`
   → `desktop_*`
 
+Note: bare `screenshot` is hidden from tools/list because browser MCP
+servers already claim that name — call `desktop_screenshot` instead.
+It still routes if called directly.
+
 ## Safety Guidance
 
 The terminal, file-write, and Android tools are powerful. **Only expose

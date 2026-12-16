@@ -16,7 +16,8 @@
 #   bash scripts/install.sh --target codex --path /opt/ndc/src/server.js
 #   bash scripts/install.sh --no-config       # do not print MCP config
 #
-# Supported targets: openclaw, hermes, codex, claude-desktop, mcp-json, cua, all
+# Supported targets: hermes (default), codex, claude-desktop, mcp-json, cua, all
+# (legacy: openclaw)
 # (See scripts/setup-config.js for details.)
 
 set -euo pipefail
@@ -27,7 +28,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # --- arg parsing -----------------------------------------------------------
 RUN_TESTS=1
 PRINT_CONFIG=1
-TARGET="openclaw"
+TARGET="hermes"
 CUSTOM_PATH=""
 
 usage() {
@@ -40,14 +41,14 @@ Usage:
 Options:
   --no-tests              Skip the npm test smoke check
   --no-config             Do not print the MCP config snippet at the end
-  --target <name>         Config target: openclaw, hermes, codex, claude-desktop, mcp-json, cua, all
-                         (default: openclaw)
+  --target <name>         Config target: hermes, codex, claude-desktop, mcp-json, cua, all
+                         (default: hermes)
   --path <file>           Override the server.js path used in the printed config
   --help, -h              Show this help
 
 Examples:
   bash scripts/install.sh
-  bash scripts/install.sh --target hermes
+  bash scripts/install.sh                      # .venv + tests + Hermes MCP config
   bash scripts/install.sh --target codex --no-tests
   bash scripts/install.sh --path /opt/newest-desktop-control/src/server.js
 EOF
@@ -57,7 +58,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-tests)   RUN_TESTS=0; shift ;;
     --no-config)  PRINT_CONFIG=0; shift ;;
-    --target)     TARGET="${2:-openclaw}"; shift 2 ;;
+    --target)     TARGET="${2:-hermes}"; shift 2 ;;
     --path)       CUSTOM_PATH="${2:-}"; shift 2 ;;
     --help|-h)    usage; exit 0 ;;
     *)            echo "Unknown argument: $1" >&2; usage; exit 2 ;;
@@ -123,13 +124,30 @@ else
   warn "adb not found. Android controls will be unavailable (desktop still works)."
 fi
 
-# --- 2. Python deps ---------------------------------------------------------
+# --- 2. Python deps (repo-local .venv) --------------------------------------
+# The helper scripts (pyautogui_action.py, cua_action.py) run with the
+# interpreter resolved by src/python.js: NEWEST_DC_PYTHON, then this .venv,
+# then the platform default. Installing into a venv keeps the system Python
+# clean (no --user, no --break-system-packages).
 if [[ -f "$REPO_ROOT/requirements.txt" ]]; then
-  log "Installing Python deps from requirements.txt"
-  if ! "${PIP_ARGS[@]}" install --user -r "$REPO_ROOT/requirements.txt"; then
-    err "pip install failed. Try: ${PIP_ARGS[*]} install --user --break-system-packages -r requirements.txt"
+  VENV_DIR="$REPO_ROOT/.venv"
+  if [[ ! -x "$VENV_DIR/bin/python" && ! -x "$VENV_DIR/Scripts/python.exe" ]]; then
+    log "Creating virtualenv at $VENV_DIR"
+    if ! "$PYTHON_BIN" -m venv "$VENV_DIR"; then
+      err "Could not create a virtualenv. Install the venv module (Debian/Ubuntu: apt install python3-venv) or run with NEWEST_DC_PYTHON."
+      exit 1
+    fi
+  else
+    log "Reusing existing virtualenv at $VENV_DIR"
+  fi
+  VENV_PY="$VENV_DIR/bin/python"
+  [[ -x "$VENV_DIR/Scripts/python.exe" ]] && VENV_PY="$VENV_DIR/Scripts/python.exe"
+  log "Installing Python deps into $VENV_DIR"
+  if ! "$VENV_PY" -m pip install --quiet --disable-pip-version-check -r "$REPO_ROOT/requirements.txt"; then
+    err "pip install into .venv failed. Retry: \"$VENV_PY\" -m pip install -r requirements.txt"
     exit 1
   fi
+  log "Python deps installed in .venv (system Python untouched)"
 else
   warn "No requirements.txt found at $REPO_ROOT/requirements.txt — skipping Python install"
 fi

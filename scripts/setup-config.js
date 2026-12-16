@@ -26,7 +26,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, '..');
 const DEFAULT_SERVER_PATH = join(REPO_ROOT, 'src', 'server.js');
 
-const KNOWN_TARGETS = ['openclaw', 'hermes', 'codex', 'claude-desktop', 'mcp-json', 'cua', 'all'];
+const KNOWN_TARGETS = ['hermes', 'codex', 'claude-desktop', 'mcp-json', 'cua', 'all', 'openclaw'];
 
 function parseArgs(argv) {
   const args = { target: null, out: null, path: null, pretty: true };
@@ -51,8 +51,8 @@ function helpText() {
     '  node scripts/setup-config.js <target> [--out file] [--path server.js] [--no-pretty]',
     '',
     'Targets:',
-    '  openclaw        OpenClaw / DuckBot / Hermes-style gateways (JSON for mcp.json)',
-    '  hermes          Hermes Agent (NousResearch) — emits the same JSON',
+    '  hermes          Hermes Agent (NousResearch) — `hermes mcp add` command + config.yaml block (default)',
+    '  openclaw        Legacy OpenClaw / DuckBot gateway (JSON for mcp.json) — kept for old installs',
     '  codex           OpenAI Codex CLI (TOML block for config.toml)',
     '  claude-desktop  Anthropic Claude Desktop (claude_desktop_config.json)',
     '  mcp-json        Raw MCP server JSON (works for any stdio MCP client)',
@@ -92,16 +92,33 @@ function renderOpenClaw(serverPath, { pretty }) {
   return JSON.stringify(config, null, pretty ? 2 : 0);
 }
 
-function renderHermes(serverPath, { pretty }) {
-  // Hermes Agent uses the same JSON config shape as OpenClaw.
-  // Per NousResearch/hermes-agent docs, MCP servers are declared in
-  // ~/.hermes/mcp.json (or whatever mcp.config the operator sets).
-  const config = {
-    mcpServers: {
-      'newest-desktop-control': buildMcpServerJson(serverPath),
-    },
-  };
-  return JSON.stringify(config, null, pretty ? 2 : 0);
+function renderHermesConfigYaml(serverPath) {
+  return [
+    'mcp_servers:',
+    '  desktop-control:',
+    '    command: node',
+    '    args:',
+    `      - ${serverPath}`,
+    '    enabled: true',
+  ].join('\n');
+}
+
+function renderHermes(serverPath) {
+  // Hermes Agent keeps MCP servers in ~/.hermes/config.yaml under
+  // `mcp_servers` and manages them with `hermes mcp add`. The old JSON
+  // mcpServers blob this target used to print (and the ~/.hermes/mcp.json
+  // claim) is not read by Hermes.
+  return [
+    '# Hermes Agent — register the server with the CLI:',
+    '#',
+    `#   hermes mcp add desktop-control -- node ${serverPath}`,
+    '#   hermes mcp list                       # should show desktop-control enabled',
+    '#   hermes mcp test desktop-control       # probes tools/list',
+    '#',
+    '# Or paste this block under `mcp_servers:` in ~/.hermes/config.yaml:',
+    '',
+    renderHermesConfigYaml(serverPath),
+  ].join('\n');
 }
 
 function renderCodex(serverPath) {
@@ -137,7 +154,7 @@ function renderMcpJson(serverPath, { pretty }) {
 
 const RENDERERS = {
   openclaw: { render: renderOpenClaw, header: '# OpenClaw / DuckBot / generic gateway — paste into mcp.json' },
-  hermes: { render: renderHermes, header: '# Hermes Agent — paste into ~/.hermes/mcp.json (or operator-configured mcp.config)' },
+  hermes: { render: renderHermes, header: '# Hermes Agent (NousResearch) — CLI + config.yaml block' },
   codex: { render: renderCodex, header: '# Codex CLI — append to ~/.codex/config.toml' },
   cua: {
     render: () => [
@@ -183,7 +200,7 @@ function main() {
     return;
   }
   const serverPath = args.path ?? DEFAULT_SERVER_PATH;
-  const target = args.target ?? 'openclaw';
+  const target = args.target ?? 'hermes';
   const targets = target === 'all' ? Object.keys(RENDERERS) : [target];
 
   let firstOutput = null;

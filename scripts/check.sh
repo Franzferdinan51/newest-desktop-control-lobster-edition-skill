@@ -55,8 +55,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 UNAME="$(uname -s 2>/dev/null || echo unknown)"
-PYTHON_BIN="python3"
-[[ "$UNAME" == MINGW* || "$UNAME" == MSYS* || "$UNAME" == CYGWIN* ]] && PYTHON_BIN="python"
+# Interpreter resolution matches src/python.js: explicit override, then the
+# repo-local .venv that install.sh creates, then the platform default.
+if [[ -n "${NEWEST_DC_PYTHON:-}" ]]; then
+  PYTHON_BIN="$NEWEST_DC_PYTHON"
+elif [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/bin/python"
+elif [[ -x "$REPO_ROOT/.venv/Scripts/python.exe" ]]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/Scripts/python.exe"
+elif [[ "$UNAME" == MINGW* || "$UNAME" == MSYS* || "$UNAME" == CYGWIN* ]]; then
+  PYTHON_BIN="python"
+else
+  PYTHON_BIN="python3"
+fi
 
 RESULTS=()
 REQUIRED_FAIL=0
@@ -148,7 +159,11 @@ check_python_deps() {
     [[ $skipped -gt 0 ]] && detail="$detail ($skipped platform-specific skipped)"
     record "python-deps" ok "$detail"
   else
-    record "python-deps" fail "missing: ${missing[*]} (run: bash scripts/install.sh)"
+    # Non-fatal: the PyAutoGUI backend needs these, but a CUA-only install on
+    # macOS drives the desktop through cua-driver and never imports them. A
+    # missing dep is reported as an optional failure (exit 2), not a broken
+    # install (exit 1).
+    record "python-deps" warn "missing: ${missing[*]} (optional — bash scripts/install.sh sets up .venv)" true
   fi
 }
 

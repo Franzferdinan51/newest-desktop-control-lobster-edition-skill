@@ -213,6 +213,10 @@ const aliasMap = {
   computer_use_launch_app: 'desktop_launch_app',
 };
 
+// Hidden from tools/list but still callable via callTool: bare `screenshot`
+// collides with browser MCP servers in clients that flatten tool names.
+const HIDDEN_ALIASES = new Set(['screenshot']);
+
 function toolSpec(name, description, properties = {}, required = []) {
   return { name, description, inputSchema: { type: 'object', properties, required } };
 }
@@ -230,10 +234,12 @@ export function createToolRegistry(backends = {}) {
     toolSpec('backend_status', 'Report desktop, Android, and Codex backend availability.'),
     toolSpec('codex_mcp_config', 'Return a ready-to-use Codex Computer Use MCP config when the supported binary is available.'),
     toolSpec('permissions_check', 'Report local permissions and dependency hints.'),
-    ...Object.entries(aliasMap).map(([alias, target]) => {
-      const base = [...desktopToolSpecs, ...androidToolSpecs].find(([name]) => name === target);
-      return toolSpec(alias, `Compatibility alias for ${target}.`, base?.[2] ?? {}, base?.[3] ?? []);
-    }),
+    ...Object.entries(aliasMap)
+      .filter(([alias]) => !HIDDEN_ALIASES.has(alias))
+      .map(([alias, target]) => {
+        const base = [...desktopToolSpecs, ...androidToolSpecs].find(([name]) => name === target);
+        return toolSpec(alias, `Compatibility alias for ${target}.`, base?.[2] ?? {}, base?.[3] ?? []);
+      }),
   ];
 
   const handlers = {

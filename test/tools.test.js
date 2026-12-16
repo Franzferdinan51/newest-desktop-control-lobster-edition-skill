@@ -14,7 +14,6 @@ test('registry includes explicit desktop, android, diagnostic, and alias tools',
   assert.ok(names.includes('android_screen_size'));
   assert.ok(names.includes('backend_status'));
   assert.ok(names.includes('codex_mcp_config'));
-  assert.ok(names.includes('screenshot'));
   assert.ok(names.includes('launch_app'));
   assert.ok(names.includes('keyboard'));
   assert.ok(names.includes('computer_use_screenshot'));
@@ -28,6 +27,19 @@ test('tools/list advertises globally unique tool names', () => {
   assert.deepEqual([...new Set(duplicates)], []);
   assert.equal(names.filter((name) => name === 'desktop_launch_app').length, 1);
   assert.equal(names.filter((name) => name === 'desktop_launch_app_cua').length, 1);
+});
+
+test('bare screenshot alias is hidden from tools/list but still callable', async () => {
+  const registry = createToolRegistry({
+    desktop: {
+      screenshot: async () => ({ content: [{ type: 'text', text: 'desktop shot' }] }),
+    },
+  });
+  const names = registry.listTools().tools.map((tool) => tool.name);
+  assert.ok(!names.includes('screenshot'));
+  assert.ok(names.includes('desktop_screenshot'));
+  const result = await registry.callTool('screenshot', {});
+  assert.equal(result.content[0].text, 'desktop shot');
 });
 
 test('compatibility alias routes to matching desktop tool', async () => {

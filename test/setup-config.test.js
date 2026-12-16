@@ -40,12 +40,19 @@ test('setup-config.js openclaw emits valid mcpServers JSON', () => {
   assert.equal(srv.transport, 'stdio');
 });
 
-test('setup-config.js hermes emits the same MCP JSON shape', () => {
+test('setup-config.js hermes prints the hermes mcp add command and a config.yaml block', () => {
   const out = run(['hermes']);
-  const start = out.indexOf('{');
-  const parsed = JSON.parse(out.slice(start));
-  assert.ok(parsed.mcpServers['newest-desktop-control']);
-  assert.equal(parsed.mcpServers['newest-desktop-control'].command, 'node');
+  assert.match(out, /hermes mcp add desktop-control -- node .*src[\\/]server\.js/);
+  assert.match(out, /mcp_servers:/);
+  assert.match(out, /desktop-control:/);
+  assert.match(out, /enabled: true/);
+  // Hermes reads config.yaml mcp_servers, not a JSON mcpServers file.
+  assert.doesNotMatch(out, /mcpServers/);
+});
+
+test('setup-config.js defaults to the hermes target when no target is given with --out', () => {
+  const out = run(['--out', '/tmp/ndc-default-target-test.txt']);
+  assert.match(out, /hermes mcp add desktop-control/);
 });
 
 test('setup-config.js codex emits a TOML block with [mcp_servers.*]', () => {

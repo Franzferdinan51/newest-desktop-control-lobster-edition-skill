@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cuaDaemonState,
   createCuaBackend,
   getDefaultCuaDriverPaths,
   resolveCuaDriverPath,
@@ -20,7 +21,16 @@ import { spawnSync } from 'node:child_process';
 
 const CUA_DRIVER = resolveCuaDriverPath();
 const CUA_AVAILABLE = CUA_DRIVER !== null;
-const CUA_SKIP = CUA_AVAILABLE ? null : 'cua-driver not installed — skipping live tests';
+// cua-driver is a daemon: the binary can be installed while the socket is down,
+// and every live call then fails with "daemon is not running". Live tests must
+// skip on that state (with the reason) instead of reporting a red suite on a
+// machine that is simply not running the daemon.
+const CUA_DAEMON_UP = CUA_AVAILABLE && cuaDaemonState().running;
+const CUA_SKIP = !CUA_AVAILABLE
+  ? 'cua-driver not installed — skipping live tests'
+  : !CUA_DAEMON_UP
+    ? 'cua-driver daemon not running (start it with: cua-driver serve) — skipping live tests'
+    : null;
 
 function skip(t, reason = CUA_SKIP) {
   if (reason) t.skip(reason);
@@ -256,7 +266,7 @@ test('scanForPromptInjection accepts undefined input', () => {
 // ---------------------------------------------------------------------------
 
 test('cua.listApps returns valid app array', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.listApps();
   // result is jsonResult => textResult(string), parse back
@@ -266,7 +276,7 @@ test('cua.listApps returns valid app array', async (t) => {
 });
 
 test('cua.screenSize returns sensible numbers', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.screenSize();
   const parsed = JSON.parse(result.content[0].text);
@@ -276,7 +286,7 @@ test('cua.screenSize returns sensible numbers', async (t) => {
 });
 
 test('cua.cursorPosition returns object', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.cursorPosition();
   const parsed = JSON.parse(result.content[0].text);
@@ -285,7 +295,7 @@ test('cua.cursorPosition returns object', async (t) => {
 });
 
 test('cua.axTree returns apps array (no pid)', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const result = await cua.axTree({});
   const parsed = JSON.parse(result.content[0].text);
@@ -293,19 +303,19 @@ test('cua.axTree returns apps array (no pid)', async (t) => {
 });
 
 test('cua.killApp rejects pid=1 with clear error', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: 1 }), /init/);
 });
 
 test('cua.killApp rejects pid=10 (reserved)', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: 10 }), /reserved_system_pid/);
 });
 
 test('cua.killApp rejects negative pid', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   await assert.rejects(() => cua.killApp({ pid: -1 }), /invalid_pid/);
 });
@@ -578,7 +588,7 @@ test('killAppProtectionReason handles non-numeric gracefully', () => {
 });
 
 test('cua status when cua-driver works returns detail with screen_size', async (t) => {
-  if (!CUA_AVAILABLE) return t.skip('cua-driver not installed');
+  if (!CUA_DAEMON_UP) return t.skip(CUA_SKIP);
   const cua = createCuaBackend();
   const status = await cua.status();
   assert.equal(status.available, true);
