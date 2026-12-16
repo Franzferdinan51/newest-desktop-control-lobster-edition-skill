@@ -32,11 +32,17 @@ test('platformLaunchCommand uses Linux xdg-open', () => {
   });
 });
 
-test('platformLaunchCommand uses Windows start through cmd', () => {
+test('platformLaunchCommand launches on Windows through PowerShell, not cmd.exe', () => {
   assert.deepEqual(platformLaunchCommand('win32', { path: 'C:\\Temp\\app.exe' }), {
-    command: 'cmd.exe',
-    args: ['/c', 'start', '', 'C:\\Temp\\app.exe'],
+    command: 'powershell.exe',
+    args: ['-NoProfile', '-Command', "Start-Process 'C:\\Temp\\app.exe'"],
   });
+});
+
+test('platformLaunchCommand escapes single quotes so a target cannot break out', () => {
+  const command = platformLaunchCommand('win32', { path: "C:\\Temp\\it's & calc.exe" });
+  assert.equal(command.command, 'powershell.exe');
+  assert.equal(command.args[2], "Start-Process 'C:\\Temp\\it''s & calc.exe'");
 });
 
 test('platformShellCommand chooses a native shell per platform', () => {

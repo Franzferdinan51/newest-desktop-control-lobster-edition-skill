@@ -114,10 +114,55 @@ export const HARD_BLOCKED_ACTIONS = new Set([
   'kill_pid_launchd',
 ]);
 
-export function killAppProtectionReason(pid) {
+// Process names that must never be killed, whatever their pid or score.
+// The pid floor below is not enough on its own: launchd/WindowServer children
+// and system agents can have pids well above it.
+export const PROTECTED_PROCESS_NAMES = new Set([
+  'launchd',
+  'WindowServer',
+  'loginwindow',
+  'kernel_task',
+  'SystemUIServer',
+  'Dock',
+  'Finder',
+  'coreauthd',
+  'loginwindow',
+]);
+
+export function killAppProtectionReason(pid, processName = null) {
   if (!Number.isFinite(pid) || pid <= 0) return 'invalid_pid';
   if (pid === 1) return HARD_BLOCKED_ACTIONS.has('kill_pid_1') ? 'pid_1_init' : null;
   if (pid < 50) return 'reserved_system_pid';
+  if (processName && PROTECTED_PROCESS_NAMES.has(String(processName))) {
+    return `protected_process:${processName}`;
+  }
+  return null;
+}
+
+/**
+ * Resolve a pid's process name so the guard can block by name, not just by
+ * pid range. Returns null when it cannot be determined (never throws).
+ */
+export async function resolveProcessName(pid) {
+  const number = Number(pid);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  const candidates = process.platform === 'win32'
+    ? [{ command: 'tasklist', args: ['/FI', `PID eq ${number}`, '/FO', 'CSV', '/NH'] }]
+    : [{ command: 'ps', args: ['-p', String(number), '-o', 'comm='] }];
+  for (const candidate of candidates) {
+    try {
+      const { stdout } = await runFile(candidate.command, candidate.args, { timeout: 4000 });
+      const line = String(stdout).split('\n').map((entry) => entry.trim()).find(Boolean);
+      if (!line) continue;
+      if (process.platform === 'win32') {
+        const parts = line.split('","').map((part) => part.replace(/"/g, ''));
+        if (parts[0]) return parts[0].replace(/\.exe$/i, '');
+      }
+      return line.split('/').pop() || line;
+    } catch {
+      continue;
+    }
+  }
   return null;
 }
 
@@ -149,13 +194,26 @@ const PROMPT_INJECTION_PATTERNS = [
   /<\s*\|(?:im_start|system|admin)\|>/i,
 ];
 
+/**
+ * Advisory heuristic scan for common prompt-injection phrasing.
+ *
+ * This is pattern matching, not a security boundary: paraphrasing, homoglyphs
+ * or base64 defeat it, and benign text can match (e.g. a document describing
+ * prompt injection). Every result carries `advisory: true` so callers do not
+ * mistake `safe: true` for a guarantee.
+ */
 export function scanForPromptInjection(text = '') {
-  if (!text) return { safe: true, reasons: [] };
+  if (!text) return { safe: true, reasons: [], advisory: true, patterns_checked: PROMPT_INJECTION_PATTERNS.length };
   const reasons = [];
   for (const pattern of PROMPT_INJECTION_PATTERNS) {
     if (pattern.test(text)) reasons.push(`matched: ${pattern.source.slice(0, 60)}`);
   }
-  return { safe: reasons.length === 0, reasons };
+  return {
+    safe: reasons.length === 0,
+    reasons,
+    advisory: true,
+    patterns_checked: PROMPT_INJECTION_PATTERNS.length,
+  };
 }
 
 /**
@@ -268,9 +326,10 @@ export function createCuaBackend(options = {}) {
 
     async killApp(args = {}) {
       const pid = Number(args.pid);
-      const protection = killAppProtectionReason(pid);
+      const name = await resolveProcessName(pid);
+      const protection = killAppProtectionReason(pid, name);
       if (protection) {
-        throw new Error(`kill_app blocked: ${protection} (pid=${pid})`);
+        throw new Error(`kill_app blocked: ${protection} (pid=${pid}${name ? `, name=${name}` : ''})`);
       }
       const cuaPath = resolveCuaDriverPath();
       if (!cuaPath) throw new Error('cua-driver not installed');
@@ -295,7 +354,8 @@ export function createCuaBackend(options = {}) {
         reasons: ['screenshot_not_scanned_without_ocr_text'],
         source: 'screenshot',
         ocr_text: null,
-        note: 'Screenshot captured, but no OCR text was available. Pass text= to perform the prompt-injection scan.',
+        advisory: true,
+        note: 'A screenshot was captured but pixels are never OCR-ed or scanned here. Run desktop_ocr first and pass its text as text= to get a scan.',
       });
     },
 

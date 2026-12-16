@@ -112,7 +112,12 @@ export function platformLaunchCommand(platform, args = {}) {
     if (args.app && !args.path && !args.url) return { command: 'open', args: [...backgroundArgs, '-a', String(args.app)] };
     return { command: 'open', args: [...backgroundArgs, String(target)] };
   }
-  if (platform === 'win32') return { command: 'cmd.exe', args: ['/c', 'start', '', String(target)] };
+  if (platform === 'win32') {
+    // cmd.exe re-parses its command line: `start '' foo & calc` runs calc.
+    // PowerShell quoting is far more tractable, so route launches through it.
+    const escaped = String(target).replace(/'/g, "''");
+    return { command: 'powershell.exe', args: ['-NoProfile', '-Command', `Start-Process '${escaped}'`] };
+  }
   return { command: 'xdg-open', args: [String(target)] };
 }
 

@@ -128,3 +128,44 @@ test('resources/list and prompts/list answer with empty lists', async () => {
   assert.deepEqual(responses[0].result, { resources: [] });
   assert.deepEqual(responses[1].result, { prompts: [] });
 });
+
+// --- server-side tool policy (audit finding: dangerous tools had no gating) --
+
+test('toolPolicyReason blocks dangerous tools under no-dangerous', async () => {
+  const { toolPolicyReason } = await import('../src/tools.js');
+  const env = { NEWEST_DC_TOOL_POLICY: 'no-dangerous' };
+  assert.match(toolPolicyReason('desktop_terminal', env), /no-dangerous/);
+  assert.equal(toolPolicyReason('desktop_screenshot', env), null);
+});
+
+test('toolPolicyReason readonly blocks input and dangerous tools', async () => {
+  const { toolPolicyReason } = await import('../src/tools.js');
+  const env = { NEWEST_DC_TOOL_POLICY: 'readonly' };
+  assert.match(toolPolicyReason('desktop_mouse_click', env), /readonly/);
+  assert.match(toolPolicyReason('desktop_terminal', env), /readonly/);
+  assert.equal(toolPolicyReason('desktop_ocr', env), null);
+});
+
+test('NEWEST_DC_ALLOWED_TOOLS acts as an allowlist', async () => {
+  const { toolPolicyReason } = await import('../src/tools.js');
+  const env = { NEWEST_DC_ALLOWED_TOOLS: 'desktop_ocr, desktop_screenshot' };
+  assert.equal(toolPolicyReason('desktop_ocr', env), null);
+  assert.match(toolPolicyReason('desktop_terminal', env), /not in NEWEST_DC_ALLOWED_TOOLS/);
+});
+
+test('callTool refuses a blocked tool without calling the backend', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let called = false;
+  const backend = new Proxy({}, { get: () => async () => { called = true; return { content: [] }; } });
+  const registry = createToolRegistry({ desktop: backend, cua: backend, android: backend, codex: backend });
+  const previous = process.env.NEWEST_DC_TOOL_POLICY;
+  process.env.NEWEST_DC_TOOL_POLICY = 'no-dangerous';
+  try {
+    const result = await registry.callTool('desktop_terminal', { command: 'echo hi' });
+    assert.equal(called, false);
+    assert.match(result.content[0].text, /Blocked: tool 'desktop_terminal'/);
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_TOOL_POLICY;
+    else process.env.NEWEST_DC_TOOL_POLICY = previous;
+  }
+});

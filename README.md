@@ -396,8 +396,21 @@ Do not expose it to untrusted remote clients or agents.
 
 A few protections are built in:
 
-- `desktop_kill_app` blocks PID 1 and reserved/system PID ranges.
-- CUA screenshot prompt guarding can scan visible text for common prompt-injection patterns.
+- `desktop_kill_app` blocks PID 1, reserved/system PID ranges and named system
+  processes (`launchd`, `WindowServer`, `loginwindow`, `kernel_task`, `Dock`,
+  `Finder`, …); `desktop_kill_process` applies the same floor.
+- Server-side tool policy (works even with a bare `hermes mcp add`):
+  `NEWEST_DC_TOOL_POLICY=readonly` refuses input + dangerous tools,
+  `NEWEST_DC_TOOL_POLICY=no-dangerous` refuses `desktop_terminal`,
+  `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`,
+  `desktop_rs_lookup`; `NEWEST_DC_ALLOWED_TOOLS` is a comma-separated allowlist.
+  Dangerous calls also emit an `[audit]` JSON line on stderr.
+- Arguments are validated against each tool's JSON Schema before dispatch, and
+  Android `adb shell` values are quoted so the device shell cannot re-parse
+  them (textarea/package/key inputs are pattern-checked, coordinates must be
+  integers).
+- CUA screenshot prompt guarding is an **advisory** heuristic scan over text you
+  pass in (`text=`); it does not OCR pixels and is not a security boundary.
 - CUA screenshot history can be explicitly evicted to reduce unnecessary image/context retention.
 - Tool calls return MCP error results instead of intentionally crashing the server on ordinary handler failures.
 

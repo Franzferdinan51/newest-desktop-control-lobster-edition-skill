@@ -15,6 +15,29 @@ export function escapeInputText(text) {
   return String(text).replace(/ /g, '%s');
 }
 
+/**
+ * Quote a value for the *device* shell.
+ *
+ * `adb shell <args...>` joins its arguments with spaces and hands the result to
+ * a shell running ON the device, so anything unquoted is re-parsed there: an
+ * input text value containing `; <command>` used to run that command on the
+ * phone. Callers quote every free-form argument (input text, package, key).
+ */
+export function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function requireInteger(name, value) {
+  const number = Number(value);
+  if (!Number.isInteger(number)) throw new Error(`android ${name} must be an integer, got ${JSON.stringify(value)}`);
+  return number;
+}
+
+function requirePattern(name, value, pattern) {
+  if (!pattern.test(String(value))) throw new Error(`android ${name} has unsupported characters: ${JSON.stringify(value)}`);
+  return String(value);
+}
+
 export function parseScreenSize(output) {
   const match = String(output).match(/Physical size:\s*(\d+)x(\d+)/);
   if (!match) throw new Error('Unable to parse Android screen size');
@@ -43,11 +66,14 @@ async function runAdb(options, command, execOptions = {}) {
   return { stdout, stderr };
 }
 
-export function createAndroidBackend() {
+// runAdb is injectable so the device-shell quoting rules can be tested
+// without a phone attached.
+export function createAndroidBackend(options = {}) {
+  const adb = options.runAdb ?? runAdb;
   return {
     async status() {
       try {
-        const { stdout } = await runAdb({}, ['version']);
+        const { stdout } = await adb({}, ['version']);
         return { available: true, detail: stdout.trim().split('\n')[0] };
       } catch (error) {
         return { available: false, detail: error.message };
@@ -55,7 +81,7 @@ export function createAndroidBackend() {
     },
 
     async devices() {
-      const { stdout } = await runAdb({}, ['devices', '-l']);
+      const { stdout } = await adb({}, ['devices', '-l']);
       const devices = stdout
         .split('\n')
         .slice(1)
@@ -69,7 +95,7 @@ export function createAndroidBackend() {
     },
 
     async screenshot(args = {}) {
-      const { stdout } = await runAdb(args, ['exec-out', 'screencap', '-p'], {
+      const { stdout } = await adb(args, ['exec-out', 'screencap', '-p'], {
         encoding: 'buffer',
         maxBuffer: 1024 * 1024 * 30,
       });
@@ -77,59 +103,64 @@ export function createAndroidBackend() {
     },
 
     async screenSize(args = {}) {
-      const { stdout } = await runAdb(args, ['shell', 'wm', 'size']);
+      const { stdout } = await adb(args, ['shell', 'wm', 'size']);
       return jsonResult(parseScreenSize(stdout));
     },
 
     async currentActivity(args = {}) {
-      const { stdout } = await runAdb(args, ['shell', 'dumpsys', 'window'], { maxBuffer: 1024 * 1024 * 10 });
+      const { stdout } = await adb(args, ['shell', 'dumpsys', 'window'], { maxBuffer: 1024 * 1024 * 10 });
       return jsonResult(parseCurrentActivity(stdout));
     },
 
     async tap(args = {}) {
-      await runAdb(args, ['shell', 'input', 'tap', args.x, args.y]);
+      const x = requireInteger('x', args.x);
+      const y = requireInteger('y', args.y);
+      await adb(args, ['shell', 'input', 'tap', x, y]);
       return textResult(`Tapped Android device at (${args.x}, ${args.y})`);
     },
 
     async swipe(args = {}) {
-      await runAdb(args, [
+      await adb(args, [
         'shell',
         'input',
         'swipe',
-        args.x1,
-        args.y1,
-        args.x2,
-        args.y2,
-        args.duration ?? 300,
+        requireInteger('x1', args.x1),
+        requireInteger('y1', args.y1),
+        requireInteger('x2', args.x2),
+        requireInteger('y2', args.y2),
+        requireInteger('duration', args.duration ?? 300),
       ]);
       return textResult(`Swiped Android device from (${args.x1}, ${args.y1}) to (${args.x2}, ${args.y2})`);
     },
 
     async text(args = {}) {
-      await runAdb(args, ['shell', 'input', 'text', escapeInputText(args.text ?? '')]);
+      // Quoted: the device shell must see one literal argument.
+      await adb(args, ['shell', 'input', 'text', shellQuote(escapeInputText(args.text ?? ''))]);
       return textResult(`Typed ${String(args.text ?? '').length} characters on Android device`);
     },
 
     async key(args = {}) {
-      await runAdb(args, ['shell', 'input', 'keyevent', args.key]);
+      const key = requirePattern('key', args.key ?? '', /^[A-Za-z0-9_]+$/);
+      await adb(args, ['shell', 'input', 'keyevent', key]);
       return textResult(`Sent Android key event ${args.key}`);
     },
 
     async launchApp(args = {}) {
-      await runAdb(args, ['shell', 'monkey', '-p', args.package, '-c', 'android.intent.category.LAUNCHER', '1']);
+      const pkg = requirePattern('package', args.package ?? '', /^[A-Za-z0-9_.]+$/);
+      await adb(args, ['shell', 'monkey', '-p', shellQuote(pkg), '-c', 'android.intent.category.LAUNCHER', '1']);
       return textResult(`Launched Android package ${args.package}`);
     },
 
     async uiDump(args = {}) {
       const dumpPath = '/sdcard/window_dump.xml';
-      await runAdb(args, ['shell', 'uiautomator', 'dump', dumpPath]);
-      const { stdout } = await runAdb(args, ['shell', 'cat', dumpPath], { maxBuffer: 1024 * 1024 * 10 });
+      await adb(args, ['shell', 'uiautomator', 'dump', dumpPath]);
+      const { stdout } = await adb(args, ['shell', 'cat', dumpPath], { maxBuffer: 1024 * 1024 * 10 });
       return textResult(stdout);
     },
 
     async logcat(args = {}) {
       const lines = Math.max(1, Math.min(Number(args.lines ?? 200), 2000));
-      const { stdout } = await runAdb(args, ['logcat', '-d', '-t', lines], { maxBuffer: 1024 * 1024 * 20 });
+      const { stdout } = await adb(args, ['logcat', '-d', '-t', lines], { maxBuffer: 1024 * 1024 * 20 });
       return textResult(stdout);
     },
   };

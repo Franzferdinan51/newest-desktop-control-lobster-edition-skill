@@ -178,15 +178,21 @@ check_adb() {
 }
 
 check_server_status() {
-  if (cd "$REPO_ROOT" && node src/server.js --status >/tmp/ndc-status.json 2>/tmp/ndc-status.err); then
-    if node -e "const r = require('/tmp/ndc-status.json'); if (!r.desktop || !r.android) process.exit(1)" >/dev/null 2>&1; then
-      local count; count="$(node -e "const r=require('/tmp/ndc-status.json'); console.log(Object.keys(r).filter(k => ['desktop','cua','android','codex'].includes(k) && r[k].available).length)")"
+  # Private temp dir: a predictable /tmp path is a symlink/collision target.
+  # (mktemp -d because BSD mktemp only accepts a trailing XXXXXX template.)
+  local status_dir status_file status_err
+  status_dir="$(mktemp -d "${TMPDIR:-/tmp}/ndc-status.XXXXXX")"
+  status_file="$status_dir/status.json"
+  status_err="$status_dir/status.err"
+  if (cd "$REPO_ROOT" && node src/server.js --status >"$status_file" 2>"$status_err"); then
+    if node -e "const r = require('$status_file'); if (!r.desktop || !r.android) process.exit(1)" >/dev/null 2>&1; then
+      local count; count="$(node -e "const r=require('$status_file'); console.log(Object.keys(r).filter(k => ['desktop','cua','android','codex'].includes(k) && r[k].available).length)")"
       record "server-status" ok "$count backend(s) available (desktop/cua/android/codex)"
     else
       record "server-status" warn "server boots but did not report all backends" true
     fi
   else
-    record "server-status" fail "server failed to start — see /tmp/ndc-status.err"
+    record "server-status" fail "server failed to start — see $status_err"
   fi
 }
 

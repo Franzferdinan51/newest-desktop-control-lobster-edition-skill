@@ -155,7 +155,7 @@ const cuaToolSpecs = [
   ],
   [
     'desktop_screenshot_prompt_guard',
-    'OCR + prompt-injection scan. Pass either text= for direct scan, or take a fresh screenshot and scan it. Returns {safe, reasons, ocr_text}.',
+    'ADVISORY heuristic scan for common prompt-injection phrasing. Pass text= (e.g. OCR output) and it returns {safe, reasons, ocr_text, advisory:true}. Without text= it only captures a screenshot and answers safe:null — it does NOT OCR or scan pixels. Pattern matching is trivially bypassed (paraphrase, homoglyphs, base64), so it is a hint, never a security boundary.',
     { text: { type: 'string' } },
   ],
   [
@@ -219,6 +219,93 @@ const HIDDEN_ALIASES = new Set(['screenshot']);
 
 function toolSpec(name, description, properties = {}, required = []) {
   return { name, description, inputSchema: { type: 'object', properties, required } };
+}
+
+// ---------------------------------------------------------------------------
+// Server-side tool policy
+// ---------------------------------------------------------------------------
+// The Hermes plugin gates tool groups (act/dangerous off by default), but a
+// plain `hermes mcp add desktop-control -- node src/server.js` exposes every
+// tool. These env switches give the server itself a floor, and every dangerous
+// call is written to stderr so there is an audit trail either way.
+export const DANGEROUS_TOOLS = new Set([
+  'desktop_terminal',
+  'desktop_run_script',
+  'desktop_file_write',
+  'desktop_kill_process',
+  'desktop_rs_lookup',
+]);
+
+export const INPUT_TOOLS = new Set([
+  'desktop_mouse_move',
+  'desktop_mouse_click',
+  'desktop_mouse_double_click',
+  'desktop_mouse_right_click',
+  'desktop_mouse_middle_click',
+  'desktop_mouse_hover',
+  'desktop_mouse_scroll',
+  'desktop_scroll_direction',
+  'desktop_mouse_drag',
+  'desktop_key_down',
+  'desktop_key_up',
+  'desktop_keyboard_type',
+  'desktop_keyboard_press',
+  'desktop_keyboard_hotkey',
+  'desktop_keyboard',
+  'desktop_clipboard_write',
+  'desktop_type_into',
+  'desktop_key_combo',
+  'desktop_click_element',
+  'desktop_drag_element',
+  'desktop_focus_app',
+  'android_tap',
+  'android_swipe',
+  'android_text',
+  'android_key',
+]);
+
+/**
+ * Check a call against the server-side policy.
+ *
+ * NEWEST_DC_TOOL_POLICY:
+ *   unset | "full"      → everything allowed (default, backwards compatible)
+ *   "readonly"          → input + dangerous tools refused
+ *   "no-dangerous"      → dangerous tools refused, input allowed
+ * NEWEST_DC_ALLOWED_TOOLS: comma-separated allowlist; anything else refused.
+ */
+export function toolPolicyReason(name, env = process.env) {
+  const target = name;
+  const allow = String(env.NEWEST_DC_ALLOWED_TOOLS ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (allow.length && !allow.includes(target)) {
+    return `tool '${target}' is not in NEWEST_DC_ALLOWED_TOOLS`;
+  }
+  const policy = String(env.NEWEST_DC_TOOL_POLICY ?? 'full').toLowerCase();
+  if (policy === 'readonly' && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
+    return `tool '${target}' is blocked by NEWEST_DC_TOOL_POLICY=readonly`;
+  }
+  if (policy === 'no-dangerous' && DANGEROUS_TOOLS.has(target)) {
+    return `tool '${target}' is blocked by NEWEST_DC_TOOL_POLICY=no-dangerous`;
+  }
+  return null;
+}
+
+function auditDangerousCall(name, args) {
+  if (!DANGEROUS_TOOLS.has(name)) return;
+  try {
+    const entry = {
+      ts: new Date().toISOString(),
+      tool: name,
+      // Never log file contents or full commands verbatim beyond a bounded
+      // preview; the audit line is for "who ran what kind of thing".
+      args: Object.fromEntries(
+        Object.entries(args ?? {}).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 200) : value]),
+      ),
+      pid: process.pid,
+    };
+    process.stderr.write(`[audit] ${JSON.stringify(entry)}\n`);
+  } catch {
+    /* auditing must never break a call */
+  }
 }
 
 /**
@@ -445,6 +532,9 @@ export function createToolRegistry(backends = {}) {
       const spec = specs.find((entry) => entry.name === target);
       const invalid = validateToolArgs(spec, args ?? {});
       if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
+      const policy = toolPolicyReason(target);
+      if (policy) return errorResult(`Blocked: ${policy}`);
+      auditDangerousCall(target, args);
       try {
         const result = await handler(args);
         return result ?? { content: [] };

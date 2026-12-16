@@ -157,6 +157,19 @@ is hidden from `tools/list` (browser MCP servers already own that name).
 
 ## Safety
 
+Server-side floor (applies even without the plugin, e.g. after a plain
+`hermes mcp add`):
+
+- `NEWEST_DC_TOOL_POLICY=readonly` — refuse input + dangerous tools.
+- `NEWEST_DC_TOOL_POLICY=no-dangerous` — refuse `desktop_terminal`,
+  `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`,
+  `desktop_rs_lookup`.
+- `NEWEST_DC_ALLOWED_TOOLS=desktop_ocr,desktop_screenshot` — allowlist; anything
+  else is refused.
+- Every dangerous call writes an `[audit] {...}` JSON line to stderr.
+- `desktop_screenshot_prompt_guard` is **advisory** pattern matching, not a
+  security boundary; it does not OCR pixels.
+
 The server can move the real mouse, type, write files, run shell commands and
 kill processes. It is an OS-account-level trust boundary, not a sandbox. Use the
 Hermes plugin's groups/flags, or `hermes mcp` tool selection, so an agent never

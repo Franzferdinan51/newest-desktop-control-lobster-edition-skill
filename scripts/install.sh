@@ -169,8 +169,23 @@ if [[ "$TARGET" == "cua" || "$TARGET" == "all" ]]; then
   if command -v cua-driver >/dev/null 2>&1; then
     log "cua-driver already installed: $(command -v cua-driver) ($(cua-driver --version 2>/dev/null | head -1 || echo unknown))"
   else
-    log "Running cua-driver install script (requires curl + sudo for /Applications)..."
-    if /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/install.sh 2>/dev/null)"; then
+    # Download, show what we got, then run it — no blind `curl ... | bash`.
+    # Set NEWEST_DC_CUA_INSTALL_SHA256 to pin the script's hash and refuse to
+    # run anything else.
+    CUA_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/cua-install.XXXXXX.sh")"
+    log "Downloading cua-driver install script (needs sudo for /Applications)..."
+    if ! curl -fsSL -o "$CUA_INSTALLER" https://raw.githubusercontent.com/trycua/cua/main/libs/cua-driver/scripts/install.sh; then
+      err "Could not download the cua-driver install script. Skipping CUA backend."
+      CUA_INSTALLER=""
+    else
+      CUA_INSTALLER_SHA="$(shasum -a 256 "$CUA_INSTALLER" 2>/dev/null | awk '{print $1}')"
+      log "cua-driver install script sha256: ${CUA_INSTALLER_SHA:-unavailable}"
+      if [[ -n "${NEWEST_DC_CUA_INSTALL_SHA256:-}" && "${NEWEST_DC_CUA_INSTALL_SHA256}" != "$CUA_INSTALLER_SHA" ]]; then
+        err "cua-driver install script checksum mismatch (expected ${NEWEST_DC_CUA_INSTALL_SHA256}). Refusing to run it."
+        CUA_INSTALLER=""
+      fi
+    fi
+    if [[ -n "$CUA_INSTALLER" ]] && /bin/bash "$CUA_INSTALLER"; then
       log "cua-driver installed. Grant Accessibility + Screen Recording to /Applications/CuaDriver.app on first run."
     else
       err "cua-driver install failed. Skipping. Desktop tools still work; CUA tools will be unavailable."

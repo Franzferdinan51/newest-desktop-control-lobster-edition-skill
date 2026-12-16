@@ -216,7 +216,10 @@ test('evictOldScreenshots summarizer exception falls back gracefully', () => {
 
 test('scanForPromptInjection safe on empty text', () => {
   const r = scanForPromptInjection('');
-  assert.deepEqual(r, { safe: true, reasons: [] });
+  // Results are explicitly advisory: pattern matching is not a security boundary.
+  assert.equal(r.safe, true);
+  assert.deepEqual(r.reasons, []);
+  assert.equal(r.advisory, true);
 });
 
 test('scanForPromptInjection safe on benign text', () => {
@@ -258,7 +261,9 @@ test('scanForPromptInjection catches urgent action injection', () => {
 
 test('scanForPromptInjection accepts undefined input', () => {
   const r = scanForPromptInjection(undefined);
-  assert.deepEqual(r, { safe: true, reasons: [] });
+  assert.equal(r.safe, true);
+  assert.deepEqual(r.reasons, []);
+  assert.equal(r.advisory, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -639,4 +644,21 @@ test('shapeSomCapture omits the image block when the driver returned none', asyn
   const { shapeSomCapture } = await import('../src/backends/cua.js');
   const shaped = shapeSomCapture({ title: 'No image', count: 0, elements: [], tree_markdown: '' });
   assert.equal(shaped.content.filter((block) => block.type === 'image').length, 0);
+});
+
+// --- kill guard by process name (audit finding) -----------------------------
+
+test('killAppProtectionReason blocks protected process names, not just low pids', async () => {
+  const { killAppProtectionReason, PROTECTED_PROCESS_NAMES } = await import('../src/backends/cua.js');
+  assert.ok(PROTECTED_PROCESS_NAMES.has('WindowServer'));
+  assert.equal(killAppProtectionReason(9999, 'WindowServer'), 'protected_process:WindowServer');
+  assert.equal(killAppProtectionReason(9999, 'launchd'), 'protected_process:launchd');
+  assert.equal(killAppProtectionReason(9999, 'Safari'), null);
+  assert.equal(killAppProtectionReason(9999, null), null, 'unknown name must not block');
+});
+
+test('resolveProcessName reads the real name of this node process', async () => {
+  const { resolveProcessName } = await import('../src/backends/cua.js');
+  const name = await resolveProcessName(process.pid);
+  assert.match(String(name), /node/i);
 });
