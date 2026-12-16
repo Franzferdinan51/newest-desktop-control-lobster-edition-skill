@@ -72,6 +72,18 @@ _SPECS: dict[str, tuple[str, str, dict, list]] = {
                         {"pid": {"type": "integer"}, "window_id": {"type": "integer"},
                          "max_elements": {"type": "integer", "default": 500},
                          "max_depth": {"type": "integer", "default": 12}}, []),
+    "desktop_wait_for_change": (GROUP_READONLY, "Block until the screen changes (or timeout) by comparing frame hashes.",
+                                {"region": {"type": "array", "items": {"type": "integer"}},
+                                 "timeout": {"type": "number", "default": 10},
+                                 "interval_ms": {"type": "integer", "default": 250}}, []),
+    "desktop_find_text": (GROUP_READONLY, "Word-level OCR search: find visible text and get click coordinates (cx, cy).",
+                          {"text": {"type": "string"},
+                           "region": {"type": "array", "items": {"type": "integer"}},
+                           "min_conf": {"type": "number", "default": 40},
+                           "limit": {"type": "integer", "default": 30}}, []),
+    "desktop_run_steps": (GROUP_READONLY, "Run several tool calls in one round-trip; every step is gated by this plugin's own tool groups.",
+                          {"steps": {"type": "array", "items": {"type": "object"}},
+                           "continue_on_error": {"type": "boolean", "default": False}}, ["steps"]),
     "desktop_list_apps": (GROUP_CUA_READ, "List macOS apps (running and installed) with state flags.", {}, []),
     "desktop_find": (GROUP_CUA_READ, "Search one window's accessibility tree for an element by text/role and return element_index handles (one call instead of a full ax_tree). No cursor moves.",
                      {"pid": {"type": "integer"}, "window_id": {"type": "integer"},
@@ -173,6 +185,47 @@ def gate_for(settings: dict, tool: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _run_steps(settings, args):
+    """Batch several tool calls, gating EACH step with this plugin's own rules.
+
+    The server-side desktop_run_steps cannot know which groups this plugin
+    enables, so a batch there would be a gating bypass (it could call
+    desktop_terminal with dangerous off). Here every step goes through
+    gate_for() first, exactly like a standalone call.
+    """
+    steps = args.get("steps") or []
+    continue_on_error = bool(args.get("continue_on_error"))
+    results = []
+    failed = False
+    for index, step in enumerate(steps):
+        step = step or {}
+        tool = step.get("tool")
+        step_args = step.get("args") or {}
+        if not isinstance(tool, str) or not tool:
+            results.append({"index": index, "tool": tool, "ok": False, "error": "step is missing a tool name"})
+            failed = True
+            if not continue_on_error:
+                break
+            continue
+        allowed, reason = gate_for(settings, tool)
+        if not allowed:
+            results.append({"index": index, "tool": tool, "ok": False, "error": f"disabled: {reason}"})
+            failed = True
+            if not continue_on_error:
+                break
+            continue
+        res = mcp_client.call(settings, tool, step_args)
+        ok = bool(res.get("ok"))
+        summary = json.dumps(res.get("result"), ensure_ascii=False)[:400] if ok else str(res.get("error"))[:400]
+        results.append({"index": index, "tool": tool, "ok": ok, "summary": summary})
+        if not ok:
+            failed = True
+            if not continue_on_error:
+                break
+    return {"ok": True, "tool": "desktop_run_steps",
+            "result": {"ran": len(results), "planned": len(steps), "failed": failed, "results": results}}
+
+
 def make_handler(name: str, settings_fn):
     def handler(args=None, **_kwargs):
         args = args or {}
@@ -181,6 +234,8 @@ def make_handler(name: str, settings_fn):
             allowed, reason = gate_for(settings, name)
             if not allowed:
                 return json.dumps({"ok": False, "tool": name, "error": f"disabled: {reason}"}, ensure_ascii=False)
+            if name == "desktop_run_steps":
+                return json.dumps(_run_steps(settings, args), ensure_ascii=False)
             result = mcp_client.call(settings, name, args)
             return json.dumps(result, ensure_ascii=False)
         except Exception as exc:  # noqa: BLE001 - tools never raise

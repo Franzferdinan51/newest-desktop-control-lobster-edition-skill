@@ -6,6 +6,8 @@ import { createDesktopBackend } from './backends/desktop.js';
 import { createAndroidBackend } from './backends/android.js';
 import { createCodexBackend } from './backends/codex.js';
 import { createToolRegistry } from './tools.js';
+import { createRpcHandler } from './rpc.js';
+import { createHttpServer, MIN_TOKEN_LENGTH } from './http.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PACKAGE = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));
@@ -18,6 +20,8 @@ const registry = createToolRegistry({
   codex: createCodexBackend(),
 });
 
+const respond = createRpcHandler({ registry, serverName: SERVER_NAME, serverVersion: SERVER_VERSION });
+
 if (process.argv.includes('--status')) {
   const result = await registry.callTool('backend_status', {});
   // Wait for the write to flush before exiting: process.exit() truncates
@@ -28,89 +32,6 @@ if (process.argv.includes('--status')) {
   process.exit(0);
 }
 
-function send(message) {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
-}
-
-const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
-const SUPPORTED_PROTOCOL_VERSIONS = new Set([DEFAULT_PROTOCOL_VERSION, '2025-03-26', '2024-11-05']);
-const MAX_LINE_BYTES = 1024 * 1024;
-
-/**
- * A JSON-RPC notification carries no id and must never be answered. Requests
- * (id present) get an error response.
- */
-function sendError(id, code, message) {
-  if (id === undefined) return;
-  send({ jsonrpc: '2.0', id, error: { code, message } });
-}
-
-async function handle(request) {
-  const id = request.id;
-  if (request.method === 'initialize') {
-    // Negotiate: echo the client's version only when we actually support it.
-    const requested = request.params?.protocolVersion;
-    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : DEFAULT_PROTOCOL_VERSION;
-    send({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion,
-        capabilities: { tools: { listChanged: true } },
-        serverInfo: {
-          name: SERVER_NAME,
-          title: 'Newest Desktop Control',
-          version: SERVER_VERSION,
-        },
-      },
-    });
-    return;
-  }
-
-  if (request.method === 'ping') {
-    send({ jsonrpc: '2.0', id, result: {} });
-    return;
-  }
-
-  if (request.method === 'tools/list') {
-    send({ jsonrpc: '2.0', id, result: registry.listTools() });
-    return;
-  }
-
-  if (request.method === 'tools/call') {
-    const { name, arguments: args = {} } = request.params ?? {};
-    if (typeof name !== 'string' || !name) {
-      sendError(id, -32602, 'tools/call requires params.name');
-      return;
-    }
-    if (args !== null && typeof args !== 'object') {
-      sendError(id, -32602, 'tools/call params.arguments must be an object');
-      return;
-    }
-    const result = await registry.callTool(name, args ?? {});
-    send({ jsonrpc: '2.0', id, result });
-    return;
-  }
-
-  if (request.method === 'resources/list') {
-    // No resources are exposed; answer explicitly instead of erroring so
-    // clients that probe resources during handshake degrade quietly.
-    send({ jsonrpc: '2.0', id, result: { resources: [] } });
-    return;
-  }
-
-  if (request.method === 'prompts/list') {
-    send({ jsonrpc: '2.0', id, result: { prompts: [] } });
-    return;
-  }
-
-  if (request.method?.startsWith('notifications/')) return;
-
-  sendError(id, -32601, `Method not found: ${request.method}`);
-}
-
-// A client that never sends a newline would otherwise grow the buffer until
-// the process dies. Frame size is capped instead.
 process.on('uncaughtException', (error) => {
   process.stderr.write(`[newest-desktop-control] uncaught: ${error?.stack ?? error}\n`);
 });
@@ -118,6 +39,45 @@ process.on('unhandledRejection', (reason) => {
   process.stderr.write(`[newest-desktop-control] unhandled rejection: ${reason?.stack ?? reason}\n`);
 });
 
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+// --- optional HTTP transport -------------------------------------------------
+// `--http [port]` (or NEWEST_DC_HTTP_PORT) serves the same tool surface over
+// loopback HTTP with a mandatory bearer token. stdio stays the default.
+const httpFlagIndex = process.argv.indexOf('--http');
+const httpPort = Number(
+  (httpFlagIndex !== -1 && process.argv[httpFlagIndex + 1] && /^\d+$/.test(process.argv[httpFlagIndex + 1])
+    ? process.argv[httpFlagIndex + 1]
+    : null) ?? process.env.NEWEST_DC_HTTP_PORT ?? 0,
+);
+
+if (httpFlagIndex !== -1 || process.env.NEWEST_DC_HTTP_PORT) {
+  const token = process.env.NEWEST_DC_HTTP_TOKEN ?? '';
+  if (token.length < MIN_TOKEN_LENGTH) {
+    process.stderr.write(
+      `[newest-desktop-control] HTTP transport needs NEWEST_DC_HTTP_TOKEN (${MIN_TOKEN_LENGTH}+ printable ASCII chars)\n`,
+    );
+    process.exit(2);
+  }
+  const http = createHttpServer({
+    respond,
+    token,
+    host: process.env.NEWEST_DC_HTTP_HOST ?? '127.0.0.1',
+  });
+  const address = await http.listen(httpPort || 8791);
+  process.stderr.write(
+    `[newest-desktop-control] MCP over HTTP on http://${address.address}:${address.port}/mcp (bearer auth)\n`,
+  );
+  if (process.argv.includes('--http-only')) {
+    // Nothing else to do: keep the process alive on the HTTP listener.
+    await new Promise(() => {});
+  }
+}
+
+// --- stdio transport ---------------------------------------------------------
+const MAX_LINE_BYTES = 1024 * 1024;
 let buffer = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -142,8 +102,14 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
 
-    void handle(request).catch((error) => {
-      sendError(request?.id === undefined ? undefined : (request?.id ?? null), -32603, error?.message ?? 'Internal error');
-    });
+    void respond(request)
+      .then((response) => {
+        if (response) send(response);
+      })
+      .catch((error) => {
+        if (request?.id !== undefined) {
+          send({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: error?.message ?? 'Internal error' } });
+        }
+      });
   }
 });

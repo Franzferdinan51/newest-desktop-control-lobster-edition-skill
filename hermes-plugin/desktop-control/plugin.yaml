@@ -36,6 +36,9 @@ provides_tools:
   - desktop_ax_tree
   - desktop_list_apps
   - desktop_find
+  - desktop_wait_for_change
+  - desktop_find_text
+  - desktop_run_steps
   - desktop_som_capture
   - desktop_screenshot_prompt_guard
   - desktop_evict_screenshots

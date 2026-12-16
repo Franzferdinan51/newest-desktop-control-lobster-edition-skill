@@ -7,12 +7,15 @@ import { createDesktopBackend } from './backends/desktop.js';
 import { errorResult, jsonResult } from './response.js';
 
 const desktopToolSpecs = [
-  ['desktop_screenshot', 'Capture a desktop screenshot, optionally with region [x,y,w,h].', { region: { type: 'array', items: { type: 'integer' } } }],
+  ['desktop_screenshot', 'Capture a desktop screenshot, optionally with region [x,y,w,h]. Pass skip_if_unchanged=true (or set NEWEST_DC_SCREENSHOT_GATE=1) to get {unchanged:true} instead of a duplicate image when the screen has not moved.', { region: { type: 'array', items: { type: 'integer' } }, skip_if_unchanged: { type: 'boolean', default: false }, heartbeat_ms: { type: 'integer', default: 2000 } }],
   ['desktop_mouse_move', 'Move the desktop mouse cursor.', { x: { type: 'integer' }, y: { type: 'integer' }, duration: { type: 'number', default: 0 } }, ['x', 'y']],
   ['desktop_mouse_click', 'Click on the desktop.', { x: { type: 'integer' }, y: { type: 'integer' }, button: { type: 'string', default: 'left' }, clicks: { type: 'integer', default: 1 } }],
   ['desktop_mouse_scroll', 'Scroll on the desktop.', { amount: { type: 'integer', default: -3 } }],
   ['desktop_mouse_drag', 'Drag the mouse from current position to target (or start from x,y).', { x: { type: 'integer' }, y: { type: 'integer' }, duration: { type: 'number', default: 0.5 }, button: { type: 'string', default: 'left' } }, ['x', 'y']],
   ['desktop_mouse_double_click', 'Double-click on the desktop.', { x: { type: 'integer' }, y: { type: 'integer' }, button: { type: 'string', default: 'left' } }],
+  ['desktop_wait_for_change', 'Block until the screen changes (or timeout). Polls a fresh capture and compares frame hashes, so an agent can wait for a page to load or a dialog to appear instead of sleeping blindly. Returns {changed, elapsed_ms, hash, frames}.', { region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to watch only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 250 } }],
+  ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
+  ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
   ['desktop_key_down', 'Press and hold a key down.', { key: { type: 'string' } }, ['key']],
   ['desktop_key_up', 'Release a held key.', { key: { type: 'string' } }, ['key']],
@@ -275,6 +278,109 @@ export function findElements(elements = [], { text, role, limit = 20 } = {}) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Word-level OCR search (desktop_find_text)
+// ---------------------------------------------------------------------------
+
+/**
+ * Filter OCR words by a case-insensitive substring, returning the words with
+ * their click coordinates. Multi-word queries match inside a single word list
+ * (e.g. "save" finds the Save button) and the first match wins per word.
+ */
+export function filterOcrWords(words = [], { text, limit = 30 } = {}) {
+  const needle = typeof text === 'string' && text.trim() ? text.trim().toLowerCase() : null;
+  const out = [];
+  for (const word of Array.isArray(words) ? words : []) {
+    if (!word || typeof word !== 'object') continue;
+    const label = String(word.text ?? '');
+    if (needle && !label.toLowerCase().includes(needle)) continue;
+    out.push({
+      text: label,
+      conf: word.conf ?? null,
+      left: word.left,
+      top: word.top,
+      width: word.width,
+      height: word.height,
+      cx: word.cx,
+      cy: word.cy,
+    });
+    if (out.length >= Math.max(1, Number(limit) || 30)) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Confirmation gate (SafetyGate-lite)
+// ---------------------------------------------------------------------------
+
+/**
+ * NEWEST_DC_REQUIRE_CONFIRM=desktop_terminal,desktop_file_write
+ *
+ * Lists tools that must be re-called with `confirm: true` before they run. The
+ * first call is refused with the exact reason, so an agent (or a person reading
+ * the transcript) sees what was about to happen before it happens.
+ */
+export function confirmGateReason(name, args = {}, env = process.env) {
+  const list = String(env.NEWEST_DC_REQUIRE_CONFIRM ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (!list.length || !list.includes(name)) return null;
+  if (args?.confirm === true) return null;
+  return `tool '${name}' requires confirmation: re-call with confirm: true`;
+}
+
+// ---------------------------------------------------------------------------
+// Per-call telemetry (Freefall-style timing)
+// ---------------------------------------------------------------------------
+
+const telemetryStats = new Map();
+
+export function telemetryEnabled(env = process.env) {
+  return envFlag(env.NEWEST_DC_TELEMETRY);
+}
+
+export function recordTelemetry(name, ms, ok, env = process.env) {
+  const entry = telemetryStats.get(name) ?? { count: 0, errors: 0, total_ms: 0, max_ms: 0 };
+  entry.count += 1;
+  if (!ok) entry.errors += 1;
+  entry.total_ms += ms;
+  entry.max_ms = Math.max(entry.max_ms, ms);
+  telemetryStats.set(name, entry);
+  if (telemetryEnabled(env)) {
+    process.stderr.write(`[telemetry] ${JSON.stringify({ ts: new Date().toISOString(), tool: name, ms: Math.round(ms), ok })}\n`);
+  }
+}
+
+export function telemetrySummary() {
+  const out = {};
+  for (const [name, entry] of telemetryStats.entries()) {
+    out[name] = {
+      count: entry.count,
+      errors: entry.errors,
+      avg_ms: entry.count ? Math.round(entry.total_ms / entry.count) : 0,
+      max_ms: Math.round(entry.max_ms),
+    };
+  }
+  return out;
+}
+
+export function resetTelemetry() {
+  telemetryStats.clear();
+}
+
+// Tools that accept `return_state: true`: after acting they append a compact
+// accessibility snapshot so one call acts AND verifies ("act and observe in one
+// call", as the newer computer-use MCP servers do).
+export const RETURN_STATE_TOOLS = new Set([
+  'desktop_click_element',
+  'desktop_drag_element',
+  'desktop_type_into',
+  'desktop_key_combo',
+  'desktop_launch_app_cua',
+  'desktop_focus_app',
+]);
 
 // ---------------------------------------------------------------------------
 // Dry-run mode
@@ -544,6 +650,44 @@ export function createToolRegistry(backends = {}) {
     desktop_get_active_window: (args) => desktop.getActiveWindow(args),
     desktop_find_image: (args) => desktop.findImage(args),
     desktop_scroll_direction: (args) => desktop.scrollDirection(args),
+    desktop_run_steps: async (args) => {
+      const steps = Array.isArray(args?.steps) ? args.steps : [];
+      if (!steps.length) return errorResult('desktop_run_steps requires a non-empty steps array');
+      const results = [];
+      let failed = false;
+      for (const [index, step] of steps.entries()) {
+        const tool = step?.tool;
+        if (typeof tool !== 'string' || !tool) {
+          results.push({ index, ok: false, error: 'step is missing a tool name' });
+          failed = true;
+          if (!args?.continue_on_error) break;
+          continue;
+        }
+        const stepResult = await dispatch(tool, step.args ?? {}, 1);
+        const text = (stepResult?.content ?? []).find((block) => block?.type === 'text')?.text ?? '';
+        const ok = !/^"?\s*(error|Blocked:|Invalid arguments|Unknown tool)/i.test(text) && !stepResult?.isError;
+        results.push({ index, tool, ok, summary: text.slice(0, 400) });
+        if (!ok) {
+          failed = true;
+          if (!args?.continue_on_error) break;
+        }
+      }
+      const payload = { ran: results.length, planned: steps.length, failed, results };
+      if (args?.return_state === true) payload.state = await stateSnapshot(args ?? {});
+      return jsonResult(payload);
+    },
+    desktop_wait_for_change: (args) => desktop.waitForChange(args ?? {}),
+    desktop_find_text: async (args) => {
+      const raw = await desktop.ocrWords({
+        region: args?.region,
+        min_conf: args?.min_conf ?? 40,
+        language: args?.language ?? 'eng',
+      });
+      const payload = parseStructuredContent(raw) ?? {};
+      const words = Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
+      const matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 30 });
+      return jsonResult({ count: matches.length, total_words: words.length, matches });
+    },
     desktop_ocr: (args) => desktop.ocr(args),
     desktop_keyboard_type: (args) => desktop.keyboardType(args),
     desktop_keyboard_press: (args) => desktop.keyboardPress(args),
@@ -687,40 +831,85 @@ export function createToolRegistry(backends = {}) {
     }),
   };
 
+  // Compact accessibility snapshot used by `return_state: true`.
+  async function stateSnapshot(args = {}) {
+    try {
+      const raw = await cua.axTree({ pid: args?.pid, window_id: args?.window_id, max_elements: 60 });
+      const payload = parseStructuredContent(raw);
+      const elements = payload?.window?.elements ?? payload?.elements ?? [];
+      return {
+        window: payload?.window
+          ? { pid: payload.window.pid ?? args?.pid, window_id: payload.window.window_id ?? args?.window_id, title: payload.window.title ?? null }
+          : null,
+        elements: (Array.isArray(elements) ? elements : []).slice(0, 25).map((element) => ({
+          element_index: element.element_index,
+          role: element.role,
+          label: element.label ?? element.title ?? element.value ?? null,
+        })),
+      };
+    } catch (error) {
+      return { error: String(error?.message ?? error) };
+    }
+  }
+
+  async function dispatch(name, args = {}, depth = 0) {
+    const target = aliasMap[name] ?? name;
+    const handler = handlers[target];
+    if (!handler) return errorResult(`Unknown tool: ${name}`);
+    if (target === 'desktop_run_steps' && depth >= 1) {
+      return errorResult('desktop_run_steps cannot be nested');
+    }
+    const spec = specs.find((entry) => entry.name === target);
+    const invalid = validateToolArgs(spec, args ?? {});
+    if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
+    const policy = toolPolicyReason(target);
+    if (policy) return errorResult(`Blocked: ${policy}`);
+    if (target === 'desktop_file_read' || target === 'desktop_file_write') {
+      const fileReason = filePathPolicyReason(args?.path);
+      if (fileReason) return errorResult(`Blocked: ${fileReason}`);
+    }
+    const confirmReason = confirmGateReason(target, args ?? {});
+    if (confirmReason) return errorResult(`Blocked: ${confirmReason}`);
+    if (dryRunEnabled(args) && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
+      // Plan and report, never dispatch. Lets an agent rehearse an automation
+      // (Freefall's dry-run idea) without moving the mouse or running shell.
+      return jsonResult({
+        dry_run: true,
+        would_call: target,
+        args: sanitizeArgsForDryRun(args),
+        note: 'NEWEST_DC_DRY_RUN or dry_run=true is set — nothing was executed.',
+      });
+    }
+    auditDangerousCall(target, args);
+
+    const started = Date.now();
+    let result;
+    try {
+      result = (await handler(args)) ?? { content: [] };
+    } catch (error) {
+      recordTelemetry(target, Date.now() - started, false);
+      return errorResult(error.message);
+    }
+    recordTelemetry(target, Date.now() - started, true);
+
+    // Act and observe in one call: append a compact accessibility snapshot.
+    if (args?.return_state === true && RETURN_STATE_TOOLS.has(target)) {
+      const state = await stateSnapshot(args ?? {});
+      result = {
+        ...result,
+        content: [...(result.content ?? []), { type: 'text', text: JSON.stringify({ state }) }],
+      };
+    }
+    return result;
+  }
+
   return {
     listTools() {
       return { tools: specs };
     },
     async callTool(name, args = {}) {
-      const target = aliasMap[name] ?? name;
-      const handler = handlers[target];
-      if (!handler) return errorResult(`Unknown tool: ${name}`);
-      const spec = specs.find((entry) => entry.name === target);
-      const invalid = validateToolArgs(spec, args ?? {});
-      if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
-      const policy = toolPolicyReason(target);
-      if (policy) return errorResult(`Blocked: ${policy}`);
-      if (target === 'desktop_file_read' || target === 'desktop_file_write') {
-        const fileReason = filePathPolicyReason(args?.path);
-        if (fileReason) return errorResult(`Blocked: ${fileReason}`);
-      }
-      if (dryRunEnabled(args) && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
-        // Plan and report, never dispatch. Lets an agent rehearse an automation
-        // (Freefall's dry-run idea) without moving the mouse or running shell.
-        return jsonResult({
-          dry_run: true,
-          would_call: target,
-          args: sanitizeArgsForDryRun(args),
-          note: 'NEWEST_DC_DRY_RUN or dry_run=true is set — nothing was executed.',
-        });
-      }
-      auditDangerousCall(target, args);
-      try {
-        const result = await handler(args);
-        return result ?? { content: [] };
-      } catch (error) {
-        return errorResult(error.message);
-      }
+      return dispatch(name, args, 0);
     },
+    telemetry: telemetrySummary,
   };
 }

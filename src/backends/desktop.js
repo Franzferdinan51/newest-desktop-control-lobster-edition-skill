@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { imageResult, jsonResult, textResult } from '../response.js';
 import { runFile, runFileWithInput } from '../process.js';
 import { resolvePythonCmd } from '../python.js';
+import { createFrameGate, waitForChange as waitForChangeFrames } from '../frameGate.js';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -271,6 +272,48 @@ async function windowsAction(args, action) {
   await runFile('powershell.exe', ['-NoProfile', '-Command', ps], { timeout: 15000 });
 }
 
+// Screenshot change-gating state (see src/frameGate.js).
+const frameGate = createFrameGate();
+
+function envFlag(value) {
+  return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').toLowerCase());
+}
+
+/**
+ * Capture the screen and return raw PNG bytes.
+ *
+ * macOS uses `screencapture`; other platforms go through the PyAutoGUI helper.
+ */
+async function captureBuffer(args = {}, platform = process.platform) {
+  if (platform === 'darwin') {
+    const captureDirectory = await mkdtemp(join(tmpdir(), 'newest-desktop-control-'));
+    const capturePath = join(captureDirectory, 'screenshot.png');
+    const commandArgs = ['-x', '-t', 'png'];
+    if (args.region !== undefined) {
+      // screencapture -R wants exactly four integers; anything else fails
+      // with an opaque error from the tool itself.
+      const region = args.region;
+      const ok = Array.isArray(region)
+        && region.length === 4
+        && region.every((value) => Number.isInteger(Number(value)));
+      if (!ok) throw new Error('desktop_screenshot region must be [x, y, width, height] integers');
+      commandArgs.push('-R', region.map(Number).join(','));
+    }
+    commandArgs.push(capturePath);
+    try {
+      await runFile('screencapture', commandArgs, { timeout: 30000 });
+      const image = await readFile(capturePath);
+      if (!image.length) throw new Error('screencapture returned an empty image.');
+      return image;
+    } finally {
+      await rm(captureDirectory, { recursive: true, force: true });
+    }
+  }
+  const result = await runPython('screenshot', args);
+  if (!result?.image) throw new Error('screenshot helper returned no image data');
+  return Buffer.from(result.image, 'base64');
+}
+
 export function createDesktopBackend(options = {}) {
   const platform = options.platform ?? process.platform;
 
@@ -340,32 +383,30 @@ export function createDesktopBackend(options = {}) {
     },
 
     async screenshot(args = {}) {
-      if (platform === 'darwin') {
-        const captureDirectory = await mkdtemp(join(tmpdir(), 'newest-desktop-control-'));
-        const capturePath = join(captureDirectory, 'screenshot.png');
-        const commandArgs = ['-x', '-t', 'png'];
-        if (args.region !== undefined) {
-          // screencapture -R wants exactly four integers; anything else fails
-          // with an opaque error from the tool itself.
-          const region = args.region;
-          const ok = Array.isArray(region)
-            && region.length === 4
-            && region.every((value) => Number.isInteger(Number(value)));
-          if (!ok) throw new Error('desktop_screenshot region must be [x, y, width, height] integers');
-          commandArgs.push('-R', region.map(Number).join(','));
-        }
-        commandArgs.push(capturePath);
-        try {
-          await runFile('screencapture', commandArgs, { timeout: 30000 });
-          const image = await readFile(capturePath);
-          if (!image.length) throw new Error('screencapture returned an empty image.');
-          return imageResult(image.toString('base64'));
-        } finally {
-          await rm(captureDirectory, { recursive: true, force: true });
-        }
+      const buffer = await captureBuffer(args, platform);
+      const hash = frameGate.hash(buffer);
+      const skip = args.skip_if_unchanged === true || envFlag(process.env.NEWEST_DC_SCREENSHOT_GATE);
+      if (skip && frameGate.isDuplicate(hash, { heartbeat_ms: Number(args.heartbeat_ms ?? 2000) })) {
+        const age = Date.now() - frameGate.state.at;
+        return jsonResult({
+          unchanged: true,
+          since_ms: age,
+          note: 'Screen is byte-identical to the last frame sent — no image returned. Pass skip_if_unchanged=false or wait for desktop_wait_for_change.',
+        });
       }
-      const result = await runPython('screenshot', args);
-      return imageResult(result.image);
+      frameGate.remember(hash);
+      return imageResult(buffer.toString('base64'));
+    },
+
+    async waitForChange(args = {}) {
+      const timeout = Math.max(0, Number(args.timeout ?? 10)) * 1000;
+      const result = await waitForChangeFrames({
+        capture: () => captureBuffer(args, platform),
+        timeout_ms: timeout,
+        interval_ms: Math.max(50, Number(args.interval_ms ?? 250)),
+      });
+      frameGate.reset(); // the screen moved; the cached frame is stale
+      return jsonResult(result);
     },
 
     async mouseMove(args = {}) { await runPython('mouse_move', args); return textResult(`Moved desktop mouse to (${args.x}, ${args.y})`); },
@@ -378,6 +419,7 @@ export function createDesktopBackend(options = {}) {
     async getActiveWindow() { return jsonResult(await runPython('get_active_window')); },
     async findImage(args = {}) { return jsonResult(await runPython('find_image', args)); },
     async scrollDirection(args = {}) { await runPython('scroll_direction', args); return textResult(`Scrolled ${args.direction || 'down'}`); },
+    async ocrWords(args = {}) { return jsonResult(await runPython('ocr_words', args)); },
     async ocr(args = {}) { const result = await runPython('ocr', args); return result.error ? textResult(`OCR error: ${result.error}`) : jsonResult({ text: result.text || '', error: result.error }); },
     async wait(args = {}) { await runPython('wait', args); return textResult(`Waited ${args.seconds || 1} seconds`); },
 

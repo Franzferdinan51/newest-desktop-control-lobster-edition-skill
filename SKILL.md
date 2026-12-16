@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-60 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
-101 tools in `tools/list`. Read-only tools never touch the cursor; input and
+63 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
+104 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -137,6 +137,16 @@ Other config targets: `npm run setup:codex`, `setup:claude-desktop`,
 `android_devices`, `android_screenshot`, `android_screen_size`,
 `android_current_activity`, `android_tap`, `android_swipe`, `android_text`,
 `android_key`, `android_launch_app`, `android_ui_dump`, `android_logcat`
+
+### Agent-loop helpers
+
+`desktop_run_steps` (batch), `desktop_find_text` (OCR words + click coords),
+`desktop_wait_for_change` (wait for a frame to change). `return_state: true` on a
+CUA act tool appends a compact accessibility snapshot; `dry_run: true` (or
+`NEWEST_DC_DRY_RUN=1`) reports instead of acting; `confirm: true` satisfies
+`NEWEST_DC_REQUIRE_CONFIRM`. `NEWEST_DC_TELEMETRY=1` logs `{tool, ms, ok}` per
+call. `node src/server.js --http 8791 --http-only` serves the same tools over
+loopback HTTP with a bearer token (`NEWEST_DC_HTTP_TOKEN`, 32+ chars).
 
 ### Diagnostics
 

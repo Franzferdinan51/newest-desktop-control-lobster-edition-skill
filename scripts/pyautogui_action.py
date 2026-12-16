@@ -128,6 +128,51 @@ def main():
             print(json.dumps({"error": str(e), "text": ""}))
         return
 
+    if action == "ocr_words":
+        # Word-level OCR with boxes: lets an agent click visible text
+        # ("the Save button says Save") instead of guessing pixels.
+        try:
+            import pytesseract
+            from pytesseract import Output
+
+            region = args.get("region")
+            lang = args.get("language", "eng")
+            min_conf = float(args.get("min_conf", 40))
+            offset_x, offset_y = 0, 0
+            if region:
+                offset_x, offset_y = int(region[0]), int(region[1])
+            image = pyautogui.screenshot(region=tuple(region) if region else None)
+            data = pytesseract.image_to_data(image, lang=lang, output_type=Output.DICT)
+            words = []
+            for i, text in enumerate(data.get("text", [])):
+                word = (text or "").strip()
+                if not word:
+                    continue
+                try:
+                    conf = float(data["conf"][i])
+                except (TypeError, ValueError):
+                    conf = -1.0
+                if conf < min_conf:
+                    continue
+                left = int(data["left"][i]) + offset_x
+                top = int(data["top"][i]) + offset_y
+                width = int(data["width"][i])
+                height = int(data["height"][i])
+                words.append({
+                    "text": word,
+                    "conf": round(conf, 1),
+                    "left": left,
+                    "top": top,
+                    "width": width,
+                    "height": height,
+                    "cx": left + width // 2,
+                    "cy": top + height // 2,
+                })
+            print(json.dumps({"words": words, "count": len(words)}))
+        except Exception as e:
+            print(json.dumps({"error": str(e), "words": [], "count": 0}))
+        return
+
     if action == "mouse_double_click":
         if "x" in args and "y" in args:
             pyautogui.doubleClick(args["x"], args["y"], button=args.get("button", "left"))

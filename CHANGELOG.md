@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.3.0] — 2026-12-16
+
+Agent-loop and transport upgrades, drawn from Freefall plus the current
+computer-use MCP servers (munim-computer-use, vercel-labs/agent-desktop,
+Windows-MCP, CursorTouch/Windows-MCP).
+
+### Added
+- **`desktop_run_steps`** — batch several tool calls in one MCP round-trip;
+  stops at the first failure unless `continue_on_error`. Gates (policy, file
+  path, confirm, dry-run) apply per step, batches cannot nest, and the Hermes
+  plugin runs its own copy so each step passes the plugin's tool groups (a
+  server-side batch would otherwise bypass them).
+- **`return_state: true`** on the CUA act tools — appends a compact
+  accessibility snapshot to the same response ("act and observe in one call").
+- **`desktop_find_text`** — word-level OCR with boxes
+  (`pytesseract.image_to_data`): `{matches:[{text, conf, left, top, width,
+  height, cx, cy}]}`, optional `text` filter, region and `min_conf`.
+- **`desktop_wait_for_change`** + **screenshot change-gating** — frame hashes let
+  an agent wait for a page/dialog, and `skip_if_unchanged: true` (or
+  `NEWEST_DC_SCREENSHOT_GATE=1`) answers `{unchanged: true}` instead of
+  re-sending an identical screenshot inside the heartbeat window.
+- **Per-call telemetry** — `NEWEST_DC_TELEMETRY=1` emits `{tool, ms, ok}` JSONL
+  on stderr; `registry.telemetry()` aggregates count/errors/avg/max per tool.
+- **Confirmation gate** — `NEWEST_DC_REQUIRE_CONFIRM=desktop_terminal,…` makes
+  the listed tools refuse until re-called with `confirm: true`.
+- **MCP over HTTP (optional)** — `node src/server.js --http <port>` serves the
+  same tools over loopback HTTP in JSON-response mode: mandatory bearer token
+  (32+ printable ASCII, constant-time compare), `401` + `WWW-Authenticate` on
+  failure, JSON-RPC batches, `202` for notifications, `GET /healthz`.
+
+### Changed
+- Request handling moved to `src/rpc.js` so stdio and HTTP share one code path;
+  `src/http.js` (transport + auth) and `src/frameGate.js` (change gating) are
+  new modules.
+- Hermes plugin: `desktop_find`, `desktop_find_text`, `desktop_wait_for_change`
+  and `desktop_run_steps` added (74 tools); `desktop_find`/`desktop_find_text`/
+  `desktop_wait_for_change` sit in `readonly`, and the plugin's batch handler
+  gates every step with its own group rules.
+- Tool count is 104 (63 desktop, 11 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 158 Node tests pass locally; `scripts/check.sh` all checks passed.
+- Live over stdio: `desktop_find_text` found 2 of 598 OCR words for "File" with
+  coordinates; `desktop_run_steps` ran 2 steps; `desktop_wait_for_change`
+  returned `{changed:true}` in ~1s; a repeat screenshot inside the heartbeat
+  returned `{unchanged:true}`.
+- Live over HTTP: 401 without a token, `initialize` + `tools/call` with one.
+
+
 ## [1.2.0] — 2026-12-16
 
 Second pass on top of the Hermes-first release: the three capabilities Freefall

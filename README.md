@@ -361,13 +361,56 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (101 tools total: 60 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (104 tools total: 63 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
 ```bash
 npm run inspect:list
 ```
+
+## Agent loops: batch, verify, wait, act by text
+
+Ideas borrowed from the current crop of computer-use servers (Freefall,
+munim-computer-use, vercel-labs/agent-desktop, Windows-MCP):
+
+- **`desktop_run_steps`** — several tool calls in one MCP round-trip
+  (`steps=[{tool, args}]`). Stops at the first failure unless
+  `continue_on_error=true`. Policy, confirm and dry-run gates still apply to
+  every step; in the Hermes plugin each step is gated by the plugin's own
+  groups. No nested batches.
+- **`return_state: true`** on the CUA act tools (`desktop_click_element`,
+  `desktop_drag_element`, `desktop_type_into`, `desktop_key_combo`,
+  `desktop_launch_app_cua`, `desktop_focus_app`) appends a compact
+  accessibility snapshot to the same response, so one call acts *and* verifies.
+- **`desktop_find_text`** — word-level OCR (`pytesseract.image_to_data`) with
+  boxes, so an agent can click visible text: returns
+  `{matches:[{text, conf, left, top, width, height, cx, cy}]}`.
+- **`desktop_wait_for_change`** — blocks until the frame hash changes (or
+  timeout), for page loads and dialogs instead of blind sleeps.
+- **Screenshot change-gating** — `desktop_screenshot` with
+  `skip_if_unchanged: true` (or `NEWEST_DC_SCREENSHOT_GATE=1`) answers
+  `{unchanged: true}` instead of re-sending an identical frame inside the
+  heartbeat window.
+- **Telemetry** — `NEWEST_DC_TELEMETRY=1` writes one JSON line per call
+  (`{tool, ms, ok}`) to stderr; `registry.telemetry()` returns per-tool
+  count/errors/avg/max.
+
+## MCP over HTTP (optional)
+
+stdio stays the default. For another process or machine:
+
+```bash
+NEWEST_DC_HTTP_TOKEN="$(python3 -c 'import secrets;print(secrets.token_urlsafe(36))')" \
+  node src/server.js --http 8791 --http-only
+# POST http://127.0.0.1:8791/mcp  with  Authorization: Bearer <token>
+```
+
+- `NEWEST_DC_HTTP_HOST` (default `127.0.0.1`), `NEWEST_DC_HTTP_PORT`.
+- The token is mandatory, must be 32+ printable ASCII characters and is
+  compared in constant time; a missing or wrong token gets `401` with
+  `WWW-Authenticate: Bearer`. `GET /healthz` is the only unauthenticated route.
+- JSON-RPC batches are accepted; notifications get `202 Accepted` with no body.
 
 ## Diagnostics
 
