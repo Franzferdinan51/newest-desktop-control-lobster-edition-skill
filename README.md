@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (109 tools total: 66 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (111 tools total: 68 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -422,6 +422,11 @@ munim-computer-use, vercel-labs/agent-desktop, Windows-MCP):
   nothing on `dry: true`, and lives in the `act` group because it paints on the
   screen. On macOS it needs Tk (`python3-tk` is bundled with the repo `.venv`
   here); on a headless host it returns `{shown: false, error}`.
+- **`desktop_ax_snapshot` / `desktop_ax_diff`** — store a window's accessibility
+  tree as a baseline, then diff against it: `{added, removed, added_count,
+  removed_count, identical, count, previous_count}`. Indices shift between
+  calls, so elements are matched by role+label (multiset, so two identical
+  buttons count twice). Turns "did my click do anything?" into a fact.
 - **Telemetry** — `NEWEST_DC_TELEMETRY=1` writes one JSON line per call
   (`{tool, ms, ok}`) to stderr; `registry.telemetry()` returns per-tool
   count/errors/avg/max.

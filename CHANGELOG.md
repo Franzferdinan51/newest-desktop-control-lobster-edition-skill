@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.9.0] — 2026-12-16
+
+### Added
+- **`desktop_ax_snapshot` / `desktop_ax_diff`** — store one window's
+  accessibility tree as a baseline, then diff a later read against it:
+  `{added, removed, added_count, removed_count, identical, count,
+  previous_count, hash, baseline}`. Element indices shift on every change, so
+  matching is by `role::label` as a **multiset** (two identical buttons count
+  twice) — the exported `diffAxElements()` and `axHash()` are unit tested.
+  `desktop_ax_snapshot`'s baseline is reused by the next `desktop_ax_diff`.
+
+### Changed
+- Hermes plugin is 80 tools (`desktop_ax_snapshot`, `desktop_ax_diff` in
+  `cua_read`).
+- Tool count is 111 (68 desktop, 13 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 188 Node tests pass locally, 0 skipped (5 new tests: pair diff, multiset
+  duplicates, hash order-independence, baseline-then-diff, snapshot as
+  baseline).
+- Live on the Hermes window (pid 88842): `desktop_ax_snapshot` captured 266
+  elements (`hash 3a2623a9-266`) and a `desktop_ax_diff` moments later reported
+  `removed: 19, count: 247` — the tree genuinely moved between the two calls,
+  so change detection works against a real window.
+
+
 ## [1.8.0] — 2026-12-16
 
 ### Added

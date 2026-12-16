@@ -547,3 +547,77 @@ test('desktop_pointer_pulse is an input tool, so dry-run and the killswitch cove
   assert.equal(drawn, false, 'dry-run must not draw');
   assert.equal(planned.would_call, 'desktop_pointer_pulse');
 });
+
+// --- v1.9: accessibility tree diffing ---------------------------------------
+
+test('diffAxElements reports added and removed role+label pairs', async () => {
+  const { diffAxElements } = await import('../src/tools.js');
+  const before = [
+    { role: 'AXButton', label: 'Save' },
+    { role: 'AXStaticText', label: 'Loading…' },
+  ];
+  const after = [
+    { role: 'AXButton', label: 'Save' },
+    { role: 'AXStaticText', label: 'Saved' },
+  ];
+  const diff = diffAxElements(before, after);
+  assert.deepEqual(diff.added, [{ role: 'AXStaticText', label: 'Saved' }]);
+  assert.deepEqual(diff.removed, [{ role: 'AXStaticText', label: 'Loading…' }]);
+  assert.equal(diffAxElements(before, before).added_count, 0);
+});
+
+test('diffAxElements treats duplicate labels as a multiset', async () => {
+  const { diffAxElements } = await import('../src/tools.js');
+  const one = [{ role: 'AXButton', label: 'OK' }];
+  const two = [{ role: 'AXButton', label: 'OK' }, { role: 'AXButton', label: 'OK' }];
+  assert.equal(diffAxElements(one, two).added_count, 1);
+  assert.equal(diffAxElements(two, one).removed_count, 1);
+});
+
+test('axHash is order-independent but content-sensitive', async () => {
+  const { axHash } = await import('../src/tools.js');
+  const a = [{ role: 'AXButton', label: 'A' }, { role: 'AXButton', label: 'B' }];
+  const b = [{ role: 'AXButton', label: 'B' }, { role: 'AXButton', label: 'A' }];
+  assert.equal(axHash(a), axHash(b));
+  assert.notEqual(axHash(a), axHash([{ role: 'AXButton', label: 'A' }]));
+  assert.match(axHash(a), /-2$/);
+});
+
+test('desktop_ax_diff returns a baseline first, then the real diff', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let tree = [{ element_index: 1, role: 'AXButton', label: 'Open' }];
+  const cua = {
+    axTree: async () => ({ content: [{ type: 'text', text: JSON.stringify({ window: { pid: 4, window_id: 8, title: 'App', elements: tree } }) }] }),
+  };
+  const registry = createToolRegistry({ cua, desktop: {}, android: {}, codex: {} });
+  const first = JSON.parse((await registry.callTool('desktop_ax_diff', { pid: 4 })).content[0].text);
+  assert.equal(first.baseline, true);
+  assert.equal(first.count, 1);
+
+  tree = [{ element_index: 1, role: 'AXButton', label: 'Open' }, { element_index: 2, role: 'AXStaticText', label: 'Saved' }];
+  const second = JSON.parse((await registry.callTool('desktop_ax_diff', { pid: 4 })).content[0].text);
+  assert.equal(second.baseline, false);
+  assert.equal(second.added_count, 1);
+  assert.equal(second.added[0].label, 'Saved');
+  assert.equal(second.identical, false);
+
+  const third = JSON.parse((await registry.callTool('desktop_ax_diff', { pid: 4 })).content[0].text);
+  assert.equal(third.identical, true);
+  assert.equal(third.added_count, 0);
+});
+
+test('desktop_ax_snapshot stores the baseline used by a later diff', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let tree = [{ element_index: 1, role: 'AXButton', label: 'A' }];
+  const cua = {
+    axTree: async () => ({ content: [{ type: 'text', text: JSON.stringify({ window: { pid: 9, window_id: 3, title: 'T', elements: tree } }) }] }),
+  };
+  const registry = createToolRegistry({ cua, desktop: {}, android: {}, codex: {} });
+  const snap = JSON.parse((await registry.callTool('desktop_ax_snapshot', { pid: 9 })).content[0].text);
+  assert.equal(snap.count, 1);
+  assert.match(snap.hash, /-1$/);
+  tree = [{ element_index: 2, role: 'AXButton', label: 'A' }, { element_index: 3, role: 'AXButton', label: 'B' }];
+  const diff = JSON.parse((await registry.callTool('desktop_ax_diff', { pid: 9 })).content[0].text);
+  assert.equal(diff.baseline, false, 'the snapshot from desktop_ax_snapshot is the baseline');
+  assert.equal(diff.added_count, 1);
+});

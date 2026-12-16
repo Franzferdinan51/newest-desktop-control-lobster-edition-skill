@@ -116,6 +116,25 @@ const cuaToolSpecs = [
     },
   ],
   [
+    'desktop_ax_snapshot',
+    'Store the accessibility tree of one window as the comparison baseline and return a compact summary {window, count, hash, elements}. Pair with desktop_ax_diff to see what an action changed.',
+    {
+      pid: { type: 'integer' },
+      window_id: { type: 'integer' },
+      max_elements: { type: 'integer', default: 400 },
+    },
+  ],
+  [
+    'desktop_ax_diff',
+    'Compare the window accessibility tree against the previous snapshot (from desktop_ax_snapshot or the last desktop_ax_diff) and report what appeared and what disappeared: {added, removed, added_count, removed_count, identical, count, hash, baseline}. Element indices shift between calls, so matching is by role+label.',
+    {
+      pid: { type: 'integer' },
+      window_id: { type: 'integer' },
+      max_elements: { type: 'integer', default: 400 },
+      limit: { type: 'integer', default: 20 },
+    },
+  ],
+  [
     'desktop_som_capture',
     'Capture a window screenshot with SOM-labeled AX tree. Returns {image, title, elements:[{element_index, role, label, frame}], tree_markdown}. Click via desktop_click_element(element_index=N) afterwards.',
     {
@@ -362,6 +381,58 @@ export function isExcludedApp(app, env = process.env) {
     if (names.some((name) => name === rule || name.includes(rule))) return rule;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Accessibility tree diffing
+// ---------------------------------------------------------------------------
+
+/** Stable identity for an element across snapshots (indices are not stable). */
+export function axElementKey(element) {
+  return `${element?.role ?? ''}::${element?.label ?? element?.title ?? element?.value ?? ''}`;
+}
+
+/**
+ * Multiset diff of two element lists: which role+label pairs appeared, which
+ * disappeared. Indices shift whenever the tree changes, so they are never used
+ * to match.
+ */
+export function diffAxElements(before = [], after = [], { limit = 20 } = {}) {
+  const counts = new Map();
+  const shape = (list) => new Map(list.map((element) => [axElementKey(element), element]));
+  const beforeShapes = shape(before);
+  const afterShapes = shape(after);
+  for (const element of before) {
+    const key = axElementKey(element);
+    counts.set(key, (counts.get(key) ?? 0) - 1);
+  }
+  for (const element of after) {
+    const key = axElementKey(element);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const added = [];
+  const removed = [];
+  for (const [key, delta] of counts.entries()) {
+    if (delta > 0) {
+      const element = afterShapes.get(key);
+      for (let index = 0; index < delta && added.length < limit; index += 1) {
+        added.push({ role: element?.role ?? null, label: element?.label ?? element?.title ?? element?.value ?? null });
+      }
+    } else if (delta < 0) {
+      const element = beforeShapes.get(key);
+      for (let index = 0; index < -delta && removed.length < limit; index += 1) {
+        removed.push({ role: element?.role ?? null, label: element?.label ?? element?.title ?? element?.value ?? null });
+      }
+    }
+  }
+  return { added, removed, added_count: added.length, removed_count: removed.length };
+}
+
+export function axHash(elements = []) {
+  const keys = elements.map(axElementKey).sort();
+  let hash = 0;
+  for (const key of keys.join('\n')) hash = ((hash << 5) - hash + key.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(16).padStart(8, '0') + `-${keys.length}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -906,6 +977,35 @@ export function createToolRegistry(backends = {}) {
       return jsonResult({ ...payload, apps: kept, excluded: apps.length - kept.length });
     },
     desktop_focus_app: async (args) => cua.focusApp(args ?? {}),
+    desktop_ax_snapshot: async (args) => {
+      const snapshot = await readAxElements(args);
+      axSnapshots.set(snapshot.key, { elements: snapshot.elements, at: Date.now() });
+      return jsonResult({
+        window: snapshot.window,
+        count: snapshot.elements.length,
+        hash: axHash(snapshot.elements),
+        elements: snapshot.elements.slice(0, 25),
+      });
+    },
+    desktop_ax_diff: async (args) => {
+      const snapshot = await readAxElements(args);
+      const previous = axSnapshots.get(snapshot.key);
+      const hash = axHash(snapshot.elements);
+      axSnapshots.set(snapshot.key, { elements: snapshot.elements, at: Date.now() });
+      if (!previous) {
+        return jsonResult({ baseline: true, window: snapshot.window, count: snapshot.elements.length, hash, added: [], removed: [], added_count: 0, removed_count: 0, identical: false });
+      }
+      const diff = diffAxElements(previous.elements, snapshot.elements, { limit: args?.limit ?? 20 });
+      return jsonResult({
+        baseline: false,
+        window: snapshot.window,
+        count: snapshot.elements.length,
+        previous_count: previous.elements.length,
+        hash,
+        identical: hash === axHash(previous.elements),
+        ...diff,
+      });
+    },
     desktop_find: async (args) => {
       const raw = await cua.axTree({
         pid: args?.pid,
@@ -1002,6 +1102,26 @@ export function createToolRegistry(backends = {}) {
       },
     }),
   };
+
+  const axSnapshots = new Map();
+
+  // Fetch + normalise one window's accessibility tree.
+  async function readAxElements(args = {}) {
+    const raw = await cua.axTree({ pid: args?.pid, window_id: args?.window_id, max_elements: args?.max_elements ?? 400 });
+    const payload = parseStructuredContent(raw);
+    const elements = payload?.window?.elements ?? payload?.elements ?? [];
+    return {
+      key: `${args?.pid ?? 'auto'}:${payload?.window?.window_id ?? args?.window_id ?? 'auto'}`,
+      window: payload?.window
+        ? { pid: payload.window.pid ?? args?.pid, window_id: payload.window.window_id ?? args?.window_id, title: payload.window.title ?? null }
+        : null,
+      elements: (Array.isArray(elements) ? elements : []).map((element) => ({
+        element_index: element.element_index,
+        role: element.role,
+        label: element.label ?? element.title ?? element.value ?? element.name ?? null,
+      })),
+    };
+  }
 
   // Compact accessibility snapshot used by `return_state: true`.
   async function stateSnapshot(args = {}) {

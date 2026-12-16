@@ -28,14 +28,16 @@ provides_tools:
   - desktop_get_pixel_color
   - desktop_list_processes
   - desktop_screenshot_window
+  - desktop_find
   - desktop_find_image
+  - desktop_ax_snapshot
+  - desktop_ax_diff
   - desktop_wait
   - desktop_file_read
   - backend_status
   - permissions_check
   - desktop_ax_tree
   - desktop_list_apps
-  - desktop_find
   - desktop_wait_for_change
   - desktop_wait_for_text
   - desktop_zoom
