@@ -545,9 +545,10 @@ For agent-facing integration guidance, see [`docs/AGENTS.md`](docs/AGENTS.md).
 
 ## Testing and CI
 
-CI runs the Node suite on **both** `ubuntu-latest` and `macos-latest`, so the
-Darwin-only code paths (screencapture, AppleScript window queries, python
-resolution) are at least exercised headless.
+CI runs the Node suite on `ubuntu-latest`, `macos-latest` and `windows-latest`,
+so the Darwin-only (screencapture, AppleScript window queries, python
+resolution) and Windows-only (PowerShell `Start-Process` launching, path and
+process handling) code paths are exercised without a desktop session.
 
 `main` is checked by GitHub Actions on every push and pull request.
 

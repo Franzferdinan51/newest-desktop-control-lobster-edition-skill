@@ -399,3 +399,28 @@ test('android_find_text returns matches without tapping', async () => {
   assert.equal(payload.total_nodes, 3);
   assert.ok(calls.every((c) => !c.includes('input tap')), 'read-only search must not tap');
 });
+
+test('android_tap_text verify=true re-dumps and reports whether the text is still on screen', async () => {
+  const { createAndroidBackend } = await import('../src/backends/android.js');
+  let dumpCount = 0;
+  const android = createAndroidBackend({
+    runAdb: async (_o, command) => {
+      if (command.includes('cat')) {
+        dumpCount += 1;
+        return {
+          stdout: dumpCount === 1
+            ? UI_XML
+            : '<hierarchy><node text="WLAN settings" bounds="[0,0][100,100]" /></hierarchy>',
+          stderr: '',
+        };
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+  const result = await android.tapText({ text: 'WLAN', verify: true });
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.tapped, 'WLAN');
+  assert.equal(payload.state.nodes, 1);
+  assert.equal(payload.state.same_text_present, true);
+  assert.deepEqual(payload.state.top_texts, ['WLAN settings']);
+});

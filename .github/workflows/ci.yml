@@ -68,3 +68,28 @@ jobs:
 
       - name: Compile Python helpers
         run: python3 -m py_compile scripts/pyautogui_action.py scripts/cua_action.py
+
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Windows-only code paths: PowerShell Start-Process launching, adb quoting
+      # and the process/path handling in the backends.
+      - name: Run Node test suite on Windows
+        run: npm test
+
+      - name: Compile Python helpers
+        run: python -m py_compile scripts/pyautogui_action.py scripts/cua_action.py

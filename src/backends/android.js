@@ -225,7 +225,23 @@ export function createAndroidBackend(options = {}) {
       const match = matches[Number(args.index ?? 0)];
       if (!match) throw new Error(`index ${args.index} is out of range (${matches.length} matches)`);
       await adb(args, ['shell', 'input', 'tap', String(match.center.x), String(match.center.y)]);
-      return jsonResult({ tapped: match.text ?? match.content_desc ?? match.resource_id, center: match.center, matches: matches.length });
+      const payload = {
+        tapped: match.text ?? match.content_desc ?? match.resource_id,
+        center: match.center,
+        matches: matches.length,
+      };
+      // return_state parity with the desktop guard: re-dump after tapping so the
+      // caller sees whether the screen actually moved.
+      if (args.verify === true) {
+        const after = parseUiDump(await dumpUiXml(args));
+        const stillThere = findUiNodes(after, { text: args.text, limit: 1 }).length > 0;
+        payload.state = {
+          nodes: after.length,
+          same_text_present: stillThere,
+          top_texts: after.map((node) => node.text).filter(Boolean).slice(0, 5),
+        };
+      }
+      return jsonResult(payload);
     },
 
     async logcat(args = {}) {

@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.0] — 2026-12-16
+
+### Added
+- **`android_tap_text(..., verify: true)`** — after tapping, the UI is dumped
+  again and the result carries `state {nodes, same_text_present, top_texts}`,
+  the Android equivalent of the desktop `return_state` snapshot.
+- **Windows CI job** — the suite now also runs on `windows-latest`, covering
+  PowerShell `Start-Process` launching, adb quoting and path/process handling.
+  The matrix is now ubuntu + macos + windows.
+
+### Tested
+- 176 Node tests pass locally, 0 skipped (new test drives `verify: true` through
+  two uiautomator dumps with the injectable `runAdb`).
+
+
 ## [1.5.0] — 2026-12-16
 
 ### Added

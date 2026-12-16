@@ -198,7 +198,7 @@ const androidToolSpecs = [
   ['android_launch_app', 'Launch an Android app package.', { device: { type: 'string' }, package: { type: 'string' } }, ['package']],
   ['android_ui_dump', 'Dump Android UI XML.', { device: { type: 'string' } }],
   ['android_find_text', 'Find Android UI nodes by visible text (or content-desc / resource-id) from a uiautomator dump and get tap coordinates. Returns {count, total_nodes, matches:[{text, content_desc, resource_id, class, clickable, bounds, center}]}.', { device: { type: 'string' }, text: { type: 'string' }, limit: { type: 'integer', default: 10 } }, ['text']],
-  ['android_tap_text', 'Tap the Android UI node whose text matches (uiautomator dump, then input tap at its centre). Ambiguous matches are refused unless index is given.', { device: { type: 'string' }, text: { type: 'string' }, index: { type: 'integer', default: 0 }, limit: { type: 'integer', default: 10 } }, ['text']],
+  ['android_tap_text', 'Tap the Android UI node whose text matches (uiautomator dump, then input tap at its centre). Ambiguous matches are refused unless index is given. Pass verify=true to re-dump after the tap and return state {nodes, same_text_present, top_texts}.', { device: { type: 'string' }, text: { type: 'string' }, index: { type: 'integer', default: 0 }, limit: { type: 'integer', default: 10 }, verify: { type: 'boolean', default: false } }, ['text']],
   ['android_logcat', 'Capture Android logcat.', { device: { type: 'string' }, lines: { type: 'integer', default: 200 } }],
 ];
 
