@@ -35,6 +35,7 @@ provides_tools:
   - permissions_check
   - desktop_ax_tree
   - desktop_list_apps
+  - desktop_find
   - desktop_som_capture
   - desktop_screenshot_prompt_guard
   - desktop_evict_screenshots

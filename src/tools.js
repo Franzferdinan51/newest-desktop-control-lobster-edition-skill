@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { createAndroidBackend } from './backends/android.js';
 import { createCodexBackend } from './backends/codex.js';
 import { createCuaBackend, killAppProtectionReason, evictOldScreenshots, scanForPromptInjection, resolveCuaDriverPath } from './backends/cua.js';
@@ -92,6 +94,18 @@ const cuaToolSpecs = [
     {
       pid: { type: 'integer' },
       name: { type: 'string', description: 'App name (resolved to pid automatically).' },
+    },
+  ],
+  [
+    'desktop_find',
+    'Search one window\'s accessibility tree in a single call and get back actionable element_index handles — use this instead of pulling the whole desktop_ax_tree. Matches text against role, label, value, title, help and identifier (case-insensitive substring), optionally restricted by role. Background-mode safe, no cursor moves.',
+    {
+      pid: { type: 'integer', description: 'Target app pid (required with window_id for element search).' },
+      window_id: { type: 'integer', description: 'Explicit window id; auto-resolved from pid when omitted.' },
+      text: { type: 'string', description: 'Substring to look for (case-insensitive).' },
+      role: { type: 'string', description: 'Restrict to a role, e.g. AXButton.' },
+      limit: { type: 'integer', default: 20, description: 'Maximum matches to return.' },
+      max_elements: { type: 'integer', default: 400 },
     },
   ],
   [
@@ -219,6 +233,136 @@ const HIDDEN_ALIASES = new Set(['screenshot']);
 
 function toolSpec(name, description, properties = {}, required = []) {
   return { name, description, inputSchema: { type: 'object', properties, required } };
+}
+
+// ---------------------------------------------------------------------------
+// Accessibility search (desktop_find)
+// ---------------------------------------------------------------------------
+
+const ELEMENT_TEXT_FIELDS = ['role', 'label', 'value', 'title', 'help', 'identifier', 'description', 'name'];
+
+/**
+ * Filter an accessibility element list by text and/or role.
+ *
+ * One call answers "where is the Save button" without making the agent pull and
+ * parse the whole tree (the Freefall pattern: act by element id, not pixels).
+ */
+export function findElements(elements = [], { text, role, limit = 20 } = {}) {
+  const needle = typeof text === 'string' && text.trim() ? text.trim().toLowerCase() : null;
+  const roleNeedle = typeof role === 'string' && role.trim() ? role.trim().toLowerCase() : null;
+  const out = [];
+  for (const element of Array.isArray(elements) ? elements : []) {
+    if (!element || typeof element !== 'object') continue;
+    if (roleNeedle) {
+      const elementRole = String(element.role ?? '').toLowerCase();
+      if (elementRole !== roleNeedle && !elementRole.includes(roleNeedle)) continue;
+    }
+    if (needle) {
+      const haystack = ELEMENT_TEXT_FIELDS
+        .map((field) => element[field])
+        .filter((value) => value !== undefined && value !== null)
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(needle)) continue;
+    }
+    out.push({
+      element_index: element.element_index,
+      role: element.role,
+      label: element.label ?? element.title ?? element.value ?? element.name ?? null,
+      frame: element.frame ?? element.rect ?? null,
+    });
+    if (out.length >= Math.max(1, Number(limit) || 20)) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Dry-run mode
+// ---------------------------------------------------------------------------
+
+function envFlag(value) {
+  return ['1', 'true', 'yes', 'on'].includes(String(value ?? '').toLowerCase());
+}
+
+export function dryRunEnabled(args = {}, env = process.env) {
+  return args?.dry_run === true || envFlag(env.NEWEST_DC_DRY_RUN);
+}
+
+export function sanitizeArgsForDryRun(args = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(args ?? {})) {
+    if (key === 'dry_run') continue;
+    if (typeof value === 'string') out[key] = value.length > 120 ? `${value.slice(0, 120)}…` : value;
+    else out[key] = value;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// File-path policy for desktop_file_read / desktop_file_write
+// ---------------------------------------------------------------------------
+
+// Credential and key material: an agent (or a prompt injection) has no reason
+// to read these through a screenshot/OCR tool.
+export const DEFAULT_DENIED_PATHS = [
+  '~/.ssh',
+  '~/.gnupg',
+  '~/.aws',
+  '~/.kube',
+  '~/.password-store',
+  '~/.hermes/secrets',
+  '~/.hermes/config.yaml',
+  '~/Library/Keychains',
+  '/etc/shadow',
+  '/etc/sudoers',
+];
+
+function expandHome(input) {
+  const value = String(input);
+  if (value === '~') return homedir();
+  if (value.startsWith('~/')) return resolve(homedir(), value.slice(2));
+  return value;
+}
+
+function isInside(child, root) {
+  const rel = relative(root, child);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * Decide whether desktop_file_read/file_write may touch a path.
+ *
+ * - `NEWEST_DC_FILE_ROOTS` (colon- or comma-separated) confines file access to
+ *   those directories; anything outside is refused.
+ * - `DEFAULT_DENIED_PATHS` (overridable via `NEWEST_DC_DENIED_PATHS`) always
+ *   refuse key material and Hermes secrets.
+ * Returns a reason string when the path must be refused, null when allowed.
+ */
+export function filePathPolicyReason(filePath, env = process.env) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return 'path is empty';
+  const resolved = resolve(expandHome(filePath));
+
+  const deniedRaw = env.NEWEST_DC_DENIED_PATHS ?? DEFAULT_DENIED_PATHS.join(',');
+  const denied = String(deniedRaw)
+    .split(/[,\n]/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => resolve(expandHome(entry)));
+  for (const root of denied) {
+    if (isInside(resolved, root)) {
+      return `path is inside a protected location (${root})`;
+    }
+  }
+
+  const roots = String(env.NEWEST_DC_FILE_ROOTS ?? '')
+    .split(/[:,]/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => resolve(expandHome(entry)));
+  if (roots.length && !roots.some((root) => isInside(resolved, root))) {
+    return `path is outside NEWEST_DC_FILE_ROOTS (${roots.join(', ')})`;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -448,6 +592,28 @@ export function createToolRegistry(backends = {}) {
     desktop_ax_tree: async (args) => cua.axTree(args ?? {}),
     desktop_list_apps: async (args) => cua.listApps(args ?? {}),
     desktop_focus_app: async (args) => cua.focusApp(args ?? {}),
+    desktop_find: async (args) => {
+      const raw = await cua.axTree({
+        pid: args?.pid,
+        window_id: args?.window_id,
+        max_elements: args?.max_elements ?? 400,
+      });
+      const payload = parseStructuredContent(raw);
+      const elements = payload?.window?.elements ?? payload?.elements ?? [];
+      const matches = findElements(elements, { text: args?.text, role: args?.role, limit: args?.limit ?? 20 });
+      return jsonResult({
+        window: payload?.window
+          ? {
+            pid: payload.window.pid ?? args?.pid,
+            window_id: payload.window.window_id ?? args?.window_id,
+            title: payload.window.title ?? null,
+          }
+          : null,
+        scanned: Array.isArray(elements) ? elements.length : 0,
+        count: matches.length,
+        matches,
+      });
+    },
     desktop_som_capture: async (args) => cua.somCapture(args ?? {}),
     desktop_click_element: async (args) => {
       const result = await cua.clickElement(args ?? {});
@@ -534,6 +700,20 @@ export function createToolRegistry(backends = {}) {
       if (invalid) return errorResult(`Invalid arguments for ${name}: ${invalid}`);
       const policy = toolPolicyReason(target);
       if (policy) return errorResult(`Blocked: ${policy}`);
+      if (target === 'desktop_file_read' || target === 'desktop_file_write') {
+        const fileReason = filePathPolicyReason(args?.path);
+        if (fileReason) return errorResult(`Blocked: ${fileReason}`);
+      }
+      if (dryRunEnabled(args) && (INPUT_TOOLS.has(target) || DANGEROUS_TOOLS.has(target))) {
+        // Plan and report, never dispatch. Lets an agent rehearse an automation
+        // (Freefall's dry-run idea) without moving the mouse or running shell.
+        return jsonResult({
+          dry_run: true,
+          would_call: target,
+          args: sanitizeArgsForDryRun(args),
+          note: 'NEWEST_DC_DRY_RUN or dry_run=true is set — nothing was executed.',
+        });
+      }
       auditDangerousCall(target, args);
       try {
         const result = await handler(args);

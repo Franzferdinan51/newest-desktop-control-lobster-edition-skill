@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-59 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
-100 tools in `tools/list`. Read-only tools never touch the cursor; input and
+60 desktop tools, 11 Android tools, 3 diagnostics and 27 legacy aliases —
+101 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -122,7 +122,7 @@ Other config targets: `npm run setup:codex`, `setup:claude-desktop`,
 
 ### CUA (background, accessibility-driven)
 
-`desktop_ax_tree`, `desktop_list_apps`, `desktop_som_capture`,
+`desktop_find`, `desktop_ax_tree`, `desktop_list_apps`, `desktop_som_capture`,
 `desktop_click_element`, `desktop_drag_element`, `desktop_type_into`,
 `desktop_key_combo`, `desktop_focus_app`, `desktop_launch_app_cua`,
 `desktop_kill_app`, `desktop_screenshot_prompt_guard`, `desktop_evict_screenshots`
@@ -167,6 +167,12 @@ Server-side floor (applies even without the plugin, e.g. after a plain
 - `NEWEST_DC_ALLOWED_TOOLS=desktop_ocr,desktop_screenshot` — allowlist; anything
   else is refused.
 - Every dangerous call writes an `[audit] {...}` JSON line to stderr.
+- `NEWEST_DC_DRY_RUN=1` (or `dry_run: true` on a call) makes input and dangerous
+  tools report what they *would* do instead of doing it.
+- `desktop_file_read` / `desktop_file_write` refuse key material by default
+  (`NEWEST_DC_DENIED_PATHS`) and can be confined with `NEWEST_DC_FILE_ROOTS`.
+- `desktop_find` searches one window's AX tree by text/role and returns
+  `element_index` handles — one call instead of a full `desktop_ax_tree`.
 - `desktop_screenshot_prompt_guard` is **advisory** pattern matching, not a
   security boundary; it does not OCR pixels.
 

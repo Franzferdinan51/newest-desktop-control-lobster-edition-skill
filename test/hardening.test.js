@@ -169,3 +169,102 @@ test('callTool refuses a blocked tool without calling the backend', async () => 
     else process.env.NEWEST_DC_TOOL_POLICY = previous;
   }
 });
+
+// --- desktop_find: accessibility search (Freefall-style element handles) -----
+
+test('findElements filters by text across role/label/value, and by role', async () => {
+  const { findElements } = await import('../src/tools.js');
+  const elements = [
+    { element_index: 1, role: 'AXButton', label: 'Save', frame: { x: 1, y: 2, w: 3, h: 4 } },
+    { element_index: 2, role: 'AXTextField', label: 'Name', value: 'untitled' },
+    { element_index: 3, role: 'AXButton', label: 'Cancel' },
+  ];
+  assert.deepEqual(findElements(elements, { text: 'save' }).map((m) => m.element_index), [1]);
+  assert.deepEqual(findElements(elements, { text: 'UNTITLED' }).map((m) => m.element_index), [2]);
+  assert.deepEqual(findElements(elements, { role: 'AXButton' }).map((m) => m.element_index), [1, 3]);
+  assert.deepEqual(findElements(elements, { role: 'button', text: 'cancel' }).map((m) => m.element_index), [3]);
+  assert.equal(findElements(elements, { limit: 1 }).length, 1);
+  assert.equal(findElements(undefined, { text: 'x' }).length, 0);
+});
+
+test('desktop_find returns element handles from a single axTree call', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const axTree = async () => ({
+    content: [{
+      type: 'text',
+      text: JSON.stringify({
+        apps: [],
+        window: { pid: 99, window_id: 7, title: 'Blender', elements: [
+          { element_index: 4, role: 'AXButton', label: 'Render' },
+          { element_index: 5, role: 'AXStaticText', label: 'Frame 1' },
+        ] },
+      }),
+    }],
+  });
+  const cua = new Proxy({ axTree }, { get: (t, k) => (t[k] ?? (async () => ({ content: [] }))) });
+  const registry = createToolRegistry({ cua, desktop: cua, android: cua, codex: cua });
+  const result = await registry.callTool('desktop_find', { pid: 99, text: 'render' });
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(payload.window.title, 'Blender');
+  assert.equal(payload.scanned, 2);
+  assert.equal(payload.count, 1);
+  assert.equal(payload.matches[0].element_index, 4);
+});
+
+// --- dry-run mode ------------------------------------------------------------
+
+test('dry-run reports the call without dispatching it', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let called = false;
+  const backend = new Proxy({}, { get: () => async () => { called = true; return { content: [] }; } });
+  const registry = createToolRegistry({ desktop: backend, cua: backend, android: backend, codex: backend });
+  const result = await registry.callTool('desktop_mouse_click', { x: 10, y: 20, dry_run: true });
+  const payload = JSON.parse(result.content[0].text);
+  assert.equal(called, false, 'dry-run must not touch the backend');
+  assert.equal(payload.dry_run, true);
+  assert.equal(payload.would_call, 'desktop_mouse_click');
+  assert.deepEqual(payload.args, { x: 10, y: 20 });
+});
+
+test('NEWEST_DC_DRY_RUN blocks dangerous calls too, but still runs read-only tools', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const seen = [];
+  const backend = new Proxy({}, { get: (_t, name) => async () => { seen.push(String(name)); return { content: [] }; } });
+  const registry = createToolRegistry({ desktop: backend, cua: backend, android: backend, codex: backend });
+  const previous = process.env.NEWEST_DC_DRY_RUN;
+  process.env.NEWEST_DC_DRY_RUN = '1';
+  try {
+    const dangerous = JSON.parse((await registry.callTool('desktop_terminal', { command: 'echo hi' })).content[0].text);
+    assert.equal(dangerous.dry_run, true);
+    assert.equal(dangerous.would_call, 'desktop_terminal');
+    await registry.callTool('desktop_ocr', {});
+    assert.deepEqual(seen, ['ocr'], 'read-only tools must still run in dry-run mode');
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_DRY_RUN;
+    else process.env.NEWEST_DC_DRY_RUN = previous;
+  }
+});
+
+// --- file path policy --------------------------------------------------------
+
+test('filePathPolicyReason refuses key material and honours NEWEST_DC_FILE_ROOTS', async () => {
+  const { filePathPolicyReason } = await import('../src/tools.js');
+  const os = await import('node:os');
+  assert.match(filePathPolicyReason('~/.ssh/id_ed25519'), /protected location/);
+  assert.match(filePathPolicyReason(`${os.homedir()}/.hermes/secrets/cannaai_api_token`), /protected location/);
+  assert.match(filePathPolicyReason(`${os.homedir()}/Library/Keychains/login.keychain-db`), /protected location/);
+  assert.equal(filePathPolicyReason('/tmp/notes.txt'), null);
+  const env = { NEWEST_DC_FILE_ROOTS: '/tmp/workspace' };
+  assert.equal(filePathPolicyReason('/tmp/workspace/a.txt', env), null);
+  assert.match(filePathPolicyReason('/etc/hosts', env), /outside NEWEST_DC_FILE_ROOTS/);
+});
+
+test('callTool blocks desktop_file_read of a protected path without calling the backend', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let called = false;
+  const backend = new Proxy({}, { get: () => async () => { called = true; return { content: [] }; } });
+  const registry = createToolRegistry({ desktop: backend, cua: backend, android: backend, codex: backend });
+  const result = await registry.callTool('desktop_file_read', { path: '~/.ssh/id_rsa' });
+  assert.equal(called, false);
+  assert.match(result.content[0].text, /Blocked: path is inside a protected location/);
+});

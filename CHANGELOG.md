@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.2.0] — 2026-12-16
+
+Second pass on top of the Hermes-first release: the three capabilities Freefall
+proved matter (act by element handle, dry-run, path safety).
+
+### Added
+- **`desktop_find`** — search one window's accessibility tree by text and/or
+  role in a single call and get `element_index` handles back
+  (`{window, scanned, count, matches}`). Replaces "pull the whole
+  desktop_ax_tree and parse it yourself". Pure `findElements()` export is unit
+  tested; added to the Hermes plugin's `cua_read` group (71 tools there).
+- **Dry-run mode** — `NEWEST_DC_DRY_RUN=1` or per-call `dry_run: true` makes any
+  input or dangerous tool return `{dry_run: true, would_call, args}` without
+  touching mouse, keyboard, files or shell. Read-only tools still run.
+- **File-path policy** for `desktop_file_read` / `desktop_file_write`:
+  `DEFAULT_DENIED_PATHS` refuses key material (`~/.ssh`, `~/.gnupg`, `~/.aws`,
+  `~/.kube`, `~/.password-store`, `~/.hermes/secrets`, `~/.hermes/config.yaml`,
+  `~/Library/Keychains`, `/etc/shadow`, `/etc/sudoers`) and
+  `NEWEST_DC_FILE_ROOTS` optionally confines file access to given directories.
+  Overrides: `NEWEST_DC_DENIED_PATHS`.
+
+### Changed
+- README no longer claims Windows launches go through `cmd.exe start`
+  (it is PowerShell `Start-Process` since 1.1.0 for injection safety).
+- The Hermes plugin's `desktop_screenshot_prompt_guard` description now matches
+  the server's: advisory heuristic text scan, not OCR, not a boundary.
+- Tool count is 101 (60 desktop, 11 Android, 3 diagnostics, 27 aliases) in
+  README, SKILL.md and docs/AGENTS.md.
+
+### Tested
+- 142 Node tests pass locally; `scripts/check.sh` all checks passed.
+- End-to-end through the Hermes plugin against the real stdio server:
+  `dry_run` returned without dispatching, `desktop_file_read` of `~/.ssh/id_rsa`
+  was refused, `desktop_find` reached cua-driver (clean error while the daemon
+  is down).
+
+
 ## [1.1.0] — 2026-12-16
 
 Hermes-first release: OpenClaw is no longer the reference platform.

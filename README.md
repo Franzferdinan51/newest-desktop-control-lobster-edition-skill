@@ -189,7 +189,9 @@ Windows uses:
 - PyAutoGUI for normal screen/input automation.
 - PowerShell plus Win32 APIs for native window discovery, focus, move, resize, minimize, maximize, restore, and close operations.
 - PowerShell for clipboard access and shell integration.
-- `cmd.exe start` for launching applications, paths, and URLs.
+- PowerShell `Start-Process` for launching applications, paths, and URLs
+  (launching through `cmd.exe start` allowed `&` in a target to inject a second
+  command, so it was dropped).
 
 The MCP server should normally run in the same user/elevation session as the applications being controlled. Windows security boundaries can prevent a non-elevated process from manipulating an elevated application.
 
@@ -359,7 +361,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (100 tools total: 59 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (101 tools total: 60 desktop, 11 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -411,6 +413,14 @@ A few protections are built in:
   integers).
 - CUA screenshot prompt guarding is an **advisory** heuristic scan over text you
   pass in (`text=`); it does not OCR pixels and is not a security boundary.
+- `desktop_file_read` / `desktop_file_write` refuse key material by default
+  (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.password-store`,
+  `~/.hermes/secrets`, `~/Library/Keychains`, `/etc/shadow`, `/etc/sudoers` —
+  override with `NEWEST_DC_DENIED_PATHS`) and can be confined to directories
+  with `NEWEST_DC_FILE_ROOTS=/path/a:/path/b`.
+- **Dry-run mode**: `NEWEST_DC_DRY_RUN=1` (or per-call `dry_run: true`) plans
+  input and dangerous calls and returns `{dry_run: true, would_call, args}`
+  without touching the mouse, keyboard, files or shell.
 - CUA screenshot history can be explicitly evicted to reduce unnecessary image/context retention.
 - Tool calls return MCP error results instead of intentionally crashing the server on ordinary handler failures.
 
