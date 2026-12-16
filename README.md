@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (111 tools total: 68 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (112 tools total: 69 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -390,6 +390,11 @@ munim-computer-use, vercel-labs/agent-desktop, Windows-MCP):
   `desktop_drag_element`, `desktop_type_into`, `desktop_key_combo`,
   `desktop_launch_app_cua`, `desktop_focus_app`) appends a compact
   accessibility snapshot to the same response, so one call acts *and* verifies.
+- **`desktop_click_text`** — click visible text: OCR the screen, match `text`,
+  click the match centre. For apps whose accessibility tree is useless (Electron
+  canvases, games) where `desktop_find` finds nothing. Ambiguous matches are
+  refused with the candidate list (pass `index`), and nothing is ever clicked
+  when the text is absent. Input tool: `act` group only, dry-run aware.
 - **`desktop_find_text`** — word-level OCR (`pytesseract.image_to_data`) with
   boxes, so an agent can click visible text: returns
   `{matches:[{text, conf, left, top, width, height, cx, cy}]}`.

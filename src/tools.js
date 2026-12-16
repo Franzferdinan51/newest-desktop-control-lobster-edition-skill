@@ -19,6 +19,19 @@ const desktopToolSpecs = [
   ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
   ['desktop_pointer_pulse', 'Flash a highlight ring at (x, y) for a moment so a human watching can see where the agent is acting. Borderless, topmost, self-destroying; it does not click and must not be used to interact. Returns {shown, x, y, radius, duration_ms}.', { x: { type: 'integer' }, y: { type: 'integer' }, radius: { type: 'integer', default: 36 }, duration_ms: { type: 'integer', default: 700 }, color: { type: 'string' }, dry: { type: 'boolean', default: false } }, ['x', 'y']],
   ['desktop_wait_for_text', 'Block until the given text appears on screen (word-level OCR poll), or time out. Returns {found, elapsed_ms, polls, matches}. Use it instead of a fixed sleep after an action that opens a dialog or loads a page.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 500 }, min_conf: { type: 'number', default: 40 }, limit: { type: 'integer', default: 5 } }, ['text']],
+  ['desktop_click_text',
+    'Click visible text by OCR: find words matching text, then click the centre of the match. For apps whose accessibility tree is useless (Electron canvases, games) where desktop_find returns nothing. Refuses when the text matches more than one word unless index is given, and never clicks when nothing matches.',
+    {
+      text: { type: 'string' },
+      index: { type: 'integer', description: 'Which match to click when several match (0-based). Required if ambiguous.' },
+      min_conf: { type: 'number', default: 40 },
+      region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' },
+      clicks: { type: 'integer', default: 1 },
+      button: { type: 'string', default: 'left' },
+      limit: { type: 'integer', default: 10 },
+    },
+    ['text'],
+  ],
   ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
   ['desktop_key_down', 'Press and hold a key down.', { key: { type: 'string' } }, ['key']],
@@ -689,6 +702,7 @@ export const DANGEROUS_TOOLS = new Set([
 
 export const INPUT_TOOLS = new Set([
   'desktop_pointer_pulse',
+  'desktop_click_text',
   'desktop_mouse_move',
   'desktop_mouse_click',
   'desktop_mouse_double_click',
@@ -910,6 +924,32 @@ export function createToolRegistry(backends = {}) {
       if (payload.text) meta.text = payload.text;
       content.push({ type: 'text', text: JSON.stringify(meta) });
       return { content };
+    },
+    desktop_click_text: async (args) => {
+      const raw = await desktop.ocrWords({
+        region: args?.region,
+        min_conf: args?.min_conf ?? 40,
+        language: 'eng',
+      });
+      const payload = parseStructuredContent(raw);
+      const words = Array.isArray(raw?.words) ? raw.words : (payload?.words ?? []);
+      const matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 10 });
+      if (!matches.length) return errorResult(`No visible text matches "${args?.text}" (OCR read ${words.length} words)`);
+      if (matches.length > 1 && args?.index === undefined) {
+        return errorResult(
+          `"${args?.text}" matches ${matches.length} words; re-call with index (0-based). Candidates: `
+          + matches.slice(0, 5).map((match, index) => `${index}: "${match.text}" @${match.cx},${match.cy}`).join(' | '),
+        );
+      }
+      const match = matches[Number(args?.index ?? 0)];
+      if (!match) return errorResult(`index ${args?.index} is out of range (${matches.length} matches)`);
+      await desktop.mouseClick({ x: match.cx, y: match.cy, clicks: args?.clicks ?? 1, button: args?.button ?? 'left' });
+      return jsonResult({
+        clicked: match.text,
+        center: { x: match.cx, y: match.cy },
+        clicks: args?.clicks ?? 1,
+        candidates: matches.length,
+      });
     },
     desktop_find_text: async (args) => {
       const raw = await desktop.ocrWords({

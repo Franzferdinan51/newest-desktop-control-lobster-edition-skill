@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.10.0] — 2026-12-16
+
+### Added
+- **`desktop_click_text(text, index, min_conf, region, clicks, button, limit)`**
+  — OCR the screen, match the text, click the centre of the match. The
+  OCR-driven fallback for apps whose accessibility tree is useless (Electron
+  canvases, games, remote desktops) where `desktop_find` returns nothing.
+  Ambiguous matches are refused with a candidate list (`index` picks one) and
+  nothing is clicked when no text matches — both asserted in tests. Registered
+  as an input tool, so dry-run / killswitch / rate guard apply, and exposed only
+  in the plugin's `act` group.
+
+### Changed
+- Hermes plugin is 81 tools (`desktop_click_text` in `act`).
+- Tool count is 112 (69 desktop, 13 Android, 3 diagnostics, 27 aliases).
+
+### Tested
+- 192 Node tests pass locally, 0 skipped (4 new tests: unique match clicks the
+  right centre, ambiguity refusal then the chosen index, no-match never clicks,
+  dry-run reports instead of clicking).
+- Live over stdio: `desktop_click_text("History", dry_run: true)` returned the
+  plan without clicking; a text that is not on screen returned
+  `No visible text matches … (OCR read 744 words)`.
+
+
 ## [1.9.0] — 2026-12-16
 
 ### Added

@@ -621,3 +621,71 @@ test('desktop_ax_snapshot stores the baseline used by a later diff', async () =>
   assert.equal(diff.baseline, false, 'the snapshot from desktop_ax_snapshot is the baseline');
   assert.equal(diff.added_count, 1);
 });
+
+// --- v1.10: click visible text by OCR ---------------------------------------
+
+const OCR_WORDS = [
+  { text: 'Save', conf: 95, left: 10, top: 20, width: 40, height: 18, cx: 30, cy: 29 },
+  { text: 'Cancel', conf: 92, left: 60, top: 20, width: 50, height: 18, cx: 85, cy: 29 },
+  { text: 'Save', conf: 88, left: 200, top: 60, width: 40, height: 18, cx: 220, cy: 69 },
+];
+
+test('desktop_click_text clicks the centre of a unique OCR match', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const clicks = [];
+  const desktop = {
+    ocrWords: async () => ({ words: OCR_WORDS }),
+    mouseClick: async (args) => { clicks.push(args); return { content: [] }; },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const result = JSON.parse((await registry.callTool('desktop_click_text', { text: 'cancel' })).content[0].text);
+  assert.equal(result.clicked, 'Cancel');
+  assert.deepEqual(result.center, { x: 85, y: 29 });
+  assert.deepEqual(clicks, [{ x: 85, y: 29, clicks: 1, button: 'left' }]);
+});
+
+test('desktop_click_text refuses ambiguity and clicks the chosen index', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const clicks = [];
+  const desktop = {
+    ocrWords: async () => ({ words: OCR_WORDS }),
+    mouseClick: async (args) => { clicks.push(args); return { content: [] }; },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const ambiguous = await registry.callTool('desktop_click_text', { text: 'save' });
+  assert.equal(clicks.length, 0, 'nothing is clicked when the match is ambiguous');
+  assert.match(ambiguous.content[0].text, /matches 2 words; re-call with index/);
+  assert.match(ambiguous.content[0].text, /0: "Save" @30,29/);
+
+  const chosen = JSON.parse((await registry.callTool('desktop_click_text', { text: 'save', index: 1, clicks: 2 })).content[0].text);
+  assert.deepEqual(chosen.center, { x: 220, y: 69 });
+  assert.deepEqual(clicks[0], { x: 220, y: 69, clicks: 2, button: 'left' });
+});
+
+test('desktop_click_text never clicks when no text matches', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  let clicked = false;
+  const desktop = {
+    ocrWords: async () => ({ words: OCR_WORDS }),
+    mouseClick: async () => { clicked = true; return { content: [] }; },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const result = await registry.callTool('desktop_click_text', { text: 'definitely-not-here' });
+  assert.equal(clicked, false);
+  assert.match(result.content[0].text, /No visible text matches/);
+});
+
+test('desktop_click_text is an input tool so dry-run reports instead of clicking', async () => {
+  const { INPUT_TOOLS, createToolRegistry } = await import('../src/tools.js');
+  assert.ok(INPUT_TOOLS.has('desktop_click_text'));
+  let clicked = false;
+  const desktop = {
+    ocrWords: async () => ({ words: OCR_WORDS }),
+    mouseClick: async () => { clicked = true; return { content: [] }; },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const planned = JSON.parse((await registry.callTool('desktop_click_text', { text: 'Cancel', dry_run: true })).content[0].text);
+  assert.equal(clicked, false);
+  assert.equal(planned.would_call, 'desktop_click_text');
+  assert.equal(planned.args.text, 'Cancel');
+});
