@@ -434,6 +434,38 @@ def main():
         print(json.dumps({"ok": True}))
         return
 
+    if action == "front_window_bounds":
+        # Frontmost on-screen window frame (Quartz, ~50 ms) — used to decide which
+        # of several OCR matches is actually where the agent is looking. The
+        # osascript geometry in get_active_window fails on some apps (Chromium
+        # ones report no AXStandardWindow), so this is the reliable source.
+        try:
+            import Quartz
+            options = getattr(Quartz, "kCGWindowListOptionOnScreenOnly", 1) | getattr(Quartz, "kCGWindowListExcludeDesktopElements", 16)
+            copy_windows = getattr(Quartz, "CGWindowListCopyWindowInfo")
+            windows = copy_windows(options, getattr(Quartz, "kCGNullWindowID", 0)) or []
+            for window in windows:
+                if int(window.get("kCGWindowLayer", 1)) != 0:
+                    continue
+                box = window.get("kCGWindowBounds") or {}
+                width = float(box.get("Width", 0) or 0)
+                height = float(box.get("Height", 0) or 0)
+                if width < 40 or height < 40:
+                    continue
+                print(json.dumps({
+                    "pid": window.get("kCGWindowOwnerPID"),
+                    "app": window.get("kCGWindowOwnerName"),
+                    "left": int(box.get("X", 0)),
+                    "top": int(box.get("Y", 0)),
+                    "width": int(width),
+                    "height": int(height),
+                }))
+                return
+            print(json.dumps({"error": "no on-screen window"}))
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}))
+        return
+
     if action == "get_active_window":
         # pygetwindow is Windows-only, so on macOS/Linux this tool used to
         # answer {title: null, note: "pygetwindow not installed"} — broken on

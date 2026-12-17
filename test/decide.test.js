@@ -270,3 +270,17 @@ test('an identical question with identical state is answered from cache', async 
   await decide(null, { question: 'Done?', state: 'same', model: 'd1-omni-2b', fetchImpl, noCache: true });
   assert.equal(calls, 2, 'no_cache bypasses the cache');
 });
+
+test('desktop_decide warns when the question asks about specific on-screen text', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const desktop = { decide: async () => ({ content: [{ type: 'text', text: JSON.stringify({ verdict: 'no', probability: 0.136 }) }] }) };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  const texty = JSON.parse((await registry.callTool('desktop_decide', {
+    question: 'Does this screenshot show a document containing "e2e-verified-90210"?', screenshot: true,
+  })).content[0].text);
+  assert.equal(texty.verdict, 'no', 'the verdict still comes back unchanged');
+  assert.match(texty.hint, /use desktop_find_text/);
+
+  const plain = JSON.parse((await registry.callTool('desktop_decide', { question: 'Is a dialog open?', screenshot: true })).content[0].text);
+  assert.equal(plain.hint, undefined, 'no hint for a layout question');
+});

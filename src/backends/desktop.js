@@ -555,6 +555,18 @@ export function createDesktopBackend(options = {}) {
     async wait(args = {}) { await runPython('wait', args); return textResult(`Waited ${args.seconds || 1} seconds`); },
 
     async getAllWindows() { return jsonResult({ windows: await listNativeWindows(platform) }); },
+    async frontWindowBounds() {
+      const payload = await runPython('front_window_bounds');
+      if (!payload || payload.error || !Number.isFinite(Number(payload.left))) return null;
+      return {
+        pid: payload.pid ?? null,
+        app: payload.app ?? null,
+        left: Number(payload.left),
+        top: Number(payload.top),
+        width: Number(payload.width),
+        height: Number(payload.height),
+      };
+    },
     async minimizeWindow(args = {}) { await manipulateWindow('minimize', args); return textResult(`Minimized window: ${args.title || args.pid}`); },
     async maximizeWindow(args = {}) { await manipulateWindow('maximize', args); return textResult(`Maximized window: ${args.title || args.pid}`); },
     async restoreWindow(args = {}) { await manipulateWindow('restore', args); return textResult(`Restored window: ${args.title || args.pid}`); },

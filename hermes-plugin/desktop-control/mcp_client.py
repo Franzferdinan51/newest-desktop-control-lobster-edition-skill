@@ -21,7 +21,7 @@ import subprocess
 import threading
 import time
 
-DEFAULT_REPO = "/Users/duckets/desktop-control-lobster-edition-skill"
+DEFAULT_REPO = os.path.expanduser("~/desktop-control-lobster-edition-skill")
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "hermes-desktop-control-plugin", "version": "0.1.0"}
 MAX_TEXT = 12000
@@ -54,13 +54,62 @@ def resolve_server(settings: dict) -> tuple[str, str]:
     return node, server
 
 
+# Settings key -> environment variable read by the Node MCP server. The Hermes
+# Settings form (plugin.yaml config_schema) is the UI for these; every non-empty
+# value is forwarded to the spawned server so the form actually configures it.
+SERVER_ENV_SETTINGS: dict[str, str] = {
+    "ocr_engine": "NEWEST_DC_OCR",
+    "ocr_bin": "NEWEST_DC_OCR_BIN",
+    "python_path": "NEWEST_DC_PYTHON",
+    "lmstudio_url": "NEWEST_DC_LMSTUDIO_URL",
+    "decide_model": "NEWEST_DC_DECIDE_MODEL",
+    "decide_vision_model": "NEWEST_DC_DECIDE_VISION_MODEL",
+    "embed_model": "NEWEST_DC_EMBED_MODEL",
+    "tool_policy": "NEWEST_DC_TOOL_POLICY",
+    "allowed_tools": "NEWEST_DC_ALLOWED_TOOLS",
+    "dry_run": "NEWEST_DC_DRY_RUN",
+    "screenshot_gate": "NEWEST_DC_SCREENSHOT_GATE",
+    "telemetry": "NEWEST_DC_TELEMETRY",
+    "recipe_file": "NEWEST_DC_RECIPE_FILE",
+    "max_calls_per_minute": "NEWEST_DC_MAX_CALLS_PER_MINUTE",
+    "denied_paths": "NEWEST_DC_DENIED_PATHS",
+    "file_roots": "NEWEST_DC_FILE_ROOTS",
+}
+
+def build_server_env(settings: dict | None = None, base: dict | None = None) -> dict:
+    """Return the env for the Node server: os.environ + plugin settings.
+
+    Booleans become "1"/"0"; empty strings, None and zero rate limits are
+    skipped so the server keeps its own default. Existing env vars win only
+    when the setting is empty (explicit form values override the shell).
+    """
+    settings = settings or {}
+    env = dict(os.environ if base is None else base)
+    for key, env_name in SERVER_ENV_SETTINGS.items():
+        value = settings.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            env[env_name] = "1" if value else "0"
+            continue
+        if isinstance(value, (int, float)):
+            if value > 0:
+                env[env_name] = str(value)
+            continue
+        text = str(value).strip()
+        if text:
+            env[env_name] = text
+    return env
+
+
 class StdioMcpClient:
     """Ephemeral one-call-at-a-time stdio client (see module docstring)."""
 
-    def __init__(self, node: str, server: str, timeout_s: float = 60.0):
+    def __init__(self, node: str, server: str, timeout_s: float = 60.0, env: dict | None = None):
         self.node = node
         self.server = server
         self.timeout_s = float(timeout_s)
+        self.env = env
         self._proc: subprocess.Popen | None = None
         self._next_id = 0
         self._stderr_tail: list[str] = []
@@ -80,6 +129,7 @@ class StdioMcpClient:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                env=self.env,
             )
         except OSError as exc:
             raise McpError(f"failed to start desktop-control server: {exc}") from exc
@@ -267,5 +317,6 @@ def call(settings: dict, tool: str, arguments: dict | None = None) -> dict:
     """One-shot convenience wrapper used by every Hermes handler."""
     node, server = resolve_server(settings)
     timeout = settings.get("request_timeout_s") or 60
-    with StdioMcpClient(node, server, timeout_s=float(timeout)) as client:
+    env = build_server_env(settings)
+    with StdioMcpClient(node, server, timeout_s=float(timeout), env=env) as client:
         return client.call_tool(tool, arguments or {})

@@ -395,6 +395,33 @@ export function findElements(elements = [], { text, role, limit = 20 } = {}) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Order OCR matches so the most plausible click target comes first.
+ * Prefers a match inside the frontmost window's frame (OCR reads the whole
+ * display, so "Save" also matches text in windows behind it), then an exact
+ * case match, then higher confidence, then screen order. Each match is tagged
+ * with `in_front` so callers can see why.
+ */
+export function rankOcrMatches(matches = [], { text, bounds = null } = {}) {
+  const needle = String(text ?? '').trim();
+  const inBounds = (match) => {
+    if (!bounds || !Number.isFinite(match?.cx) || !Number.isFinite(match?.cy)) return false;
+    const left = Number(bounds.left ?? bounds.x);
+    const top = Number(bounds.top ?? bounds.y);
+    const width = Number(bounds.width);
+    const height = Number(bounds.height);
+    if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return false;
+    return match.cx >= left && match.cx <= left + width && match.cy >= top && match.cy <= top + height;
+  };
+  return matches
+    .map((match, index) => ({ ...match, _order: index, in_front: inBounds(match) }))
+    .sort((a, b) => (Number(b.in_front) - Number(a.in_front))
+      || (Number(b.text === needle) - Number(a.text === needle))
+      || ((Number(b.conf) || 0) - (Number(a.conf) || 0))
+      || (a._order - b._order))
+    .map(({ _order, ...match }) => match);
+}
+
+/**
  * Filter OCR words by a case-insensitive substring, returning the words with
  * their click coordinates. Multi-word queries match inside a single word list
  * (e.g. "save" finds the Save button) and the first match wins per word.
@@ -1272,23 +1299,64 @@ export function createToolRegistry(backends = {}) {
       });
       const payload = parseStructuredContent(raw);
       const words = Array.isArray(raw?.words) ? raw.words : (payload?.words ?? []);
-      const matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 10 });
-      if (!matches.length) return errorResult(`No visible text matches "${args?.text}" (OCR read ${words.length} words)`);
-      if (matches.length > 1 && args?.index === undefined) {
-        return errorResult(
-          `"${args?.text}" matches ${matches.length} words; re-call with index (0-based). Candidates: `
-          + matches.slice(0, 5).map((match, index) => `${index}: "${match.text}" @${match.cx},${match.cy}`).join(' | '),
-        );
+      let matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 10 });
+      if (!matches.length && !args?.region) {
+        // Nothing on the full frame: the text may simply be small. Tiles keep
+        // native resolution over each sixth of the screen.
+        try {
+          const tiled = await ocrWordsTiled({ min_conf: args?.min_conf ?? 40, language: 'eng' });
+          const tiledMatches = filterOcrWords(tiled, { text: args?.text, limit: args?.limit ?? 10 });
+          if (tiledMatches.length) matches = tiledMatches;
+        } catch { /* fall through to the not-found error */ }
       }
-      const match = matches[Number(args?.index ?? 0)];
-      if (!match) return errorResult(`index ${args?.index} is out of range (${matches.length} matches)`);
-      await desktop.mouseClick({ x: match.cx, y: match.cy, clicks: args?.clicks ?? 1, button: args?.button ?? 'left' });
-      return jsonResult({
-        clicked: match.text,
-        center: { x: match.cx, y: match.cy },
-        clicks: args?.clicks ?? 1,
-        candidates: matches.length,
-      });
+      if (!matches.length) return errorResult(`No visible text matches "${args?.text}" (OCR read ${words.length} words)`);
+
+      // One match: click it, no extra work. Several: look at the screen once to
+      // see which of them is inside the frontmost window's frame — OCR reads the
+      // whole display, so "Save" can match a browser link on another window
+      // before the dialog button the caller meant.
+      if (matches.length === 1 || args?.index !== undefined) {
+        const ranked = matches.length > 1 ? rankOcrMatches(matches, { text: args?.text }) : matches;
+        const match = ranked[Number(args?.index ?? 0)];
+        if (!match) return errorResult(`index ${args?.index} is out of range (${matches.length} matches)`);
+        await desktop.mouseClick({ x: match.cx, y: match.cy, clicks: args?.clicks ?? 1, button: args?.button ?? 'left' });
+        return jsonResult({
+          clicked: match.text,
+          center: { x: match.cx, y: match.cy },
+          clicks: args?.clicks ?? 1,
+          candidates: matches.length,
+        });
+      }
+
+      let bounds = null;
+      try {
+        if (typeof desktop.frontWindowBounds === 'function') bounds = await desktop.frontWindowBounds();
+      } catch { bounds = null; }
+      if (!bounds) {
+        try {
+          const active = parseStructuredContent(await desktop.getActiveWindow()) ?? {};
+          if (Number.isFinite(active?.left) && Number.isFinite(active?.width)) bounds = active;
+        } catch { bounds = null; }
+      }
+      const ranked = rankOcrMatches(matches, { text: args?.text, bounds });
+      const inFront = ranked.filter((match) => match.in_front);
+      if (inFront.length === 1) {
+        const match = inFront[0];
+        await desktop.mouseClick({ x: match.cx, y: match.cy, clicks: args?.clicks ?? 1, button: args?.button ?? 'left' });
+        return jsonResult({
+          clicked: match.text,
+          center: { x: match.cx, y: match.cy },
+          clicks: args?.clicks ?? 1,
+          candidates: matches.length,
+          resolved: 'frontmost-window',
+          window: bounds ? { app: bounds.app ?? bounds.title ?? null, left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null,
+          ignored: ranked.length - 1,
+        });
+      }
+      return errorResult(
+        `"${args?.text}" matches ${matches.length} words; re-call with index (0-based). Candidates: `
+        + ranked.slice(0, 5).map((match, index) => `${index}: "${match.text}" @${match.cx},${match.cy}${match.in_front ? ' [frontmost window]' : ''}`).join(' | '),
+      );
     },
     desktop_find_text: async (args) => {
       const raw = await desktop.ocrWords({
@@ -1300,12 +1368,31 @@ export function createToolRegistry(backends = {}) {
       const payload = parseStructuredContent(raw) ?? {};
       const words = Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
       const matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 30 });
-      return jsonResult({
-        count: matches.length,
-        total_words: words.length,
-        engine: payload.engine ?? 'tesseract',
-        matches,
-      });
+      if (matches.length || args?.region) {
+        return jsonResult({
+          count: matches.length,
+          total_words: words.length,
+          engine: payload.engine ?? 'tesseract',
+          matches,
+        });
+      }
+      // Nothing on the full frame: retry in tiles, which keeps native
+      // resolution over small areas where tiny text survives.
+      try {
+        const tiled = await ocrWordsTiled({ min_conf: args?.min_conf ?? 40, language: args?.language ?? 'eng' });
+        const tiledMatches = filterOcrWords(tiled, { text: args?.text, limit: args?.limit ?? 30 });
+        return jsonResult({
+          count: tiledMatches.length,
+          total_words: words.length + tiled.length,
+          engine: payload.engine ?? 'tesseract',
+          matches: tiledMatches,
+          tiled: true,
+        });
+      } catch (error) {
+        return jsonResult({
+          count: 0, total_words: words.length, engine: payload.engine ?? 'tesseract', matches: [], tiled: false, tiled_error: error.message,
+        });
+      }
     },
     desktop_ocr: (args) => desktop.ocr(args),
     desktop_keyboard_type: (args) => desktop.keyboardType(args),
@@ -1384,7 +1471,22 @@ export function createToolRegistry(backends = {}) {
         ...(via ? {} : { warning: 'the app did not come to the front — keystrokes and clicks would go to the frontmost app instead' }),
       });
     },
-    desktop_decide: (args) => desktop.decide(args),
+    desktop_decide: async (args) => {
+      const raw = await desktop.decide(args);
+      // The vision decision model cannot read small on-screen text (measured:
+      // "does this show a document containing e2e-verified-90210" → "no" 0.136
+      // while the text was plainly visible). When the question is about text
+      // presence, say so instead of letting the verdict be trusted.
+      const question = String(args?.question ?? '');
+      const textLikely = /\b(text|word|label|title|reads?|says?|containing|spell)\b|"[^"]+"|'[^']+'/i.test(question);
+      if (!textLikely) return raw;
+      const payload = parseStructuredContent(raw);
+      if (!payload) return raw;
+      return jsonResult({
+        ...payload,
+        hint: 'This question is about specific text. The decision model reads layout and state, not fine print — use desktop_find_text / desktop_wait_for_text for text presence, and treat this verdict as a second opinion.',
+      });
+    },
     desktop_ax_snapshot: async (args) => {
       const snapshot = await readAxElements(args);
       axSnapshots.set(snapshot.key, { elements: snapshot.elements, at: Date.now() });
@@ -1547,6 +1649,40 @@ export function createToolRegistry(backends = {}) {
     if (args?.pid || args?.window_id) return { pid: args?.pid, window_id: args?.window_id };
     const front = await readFrontWindow();
     return { pid: front?.pid, window_id: undefined };
+  }
+
+  // Full-screen OCR can miss very small text (measured: "Search" in a small
+  // TextEdit window gave 0 hits on the full frame at every max-width, 1 hit at
+  // conf 100 when the same area was read as a region crop). So on a miss, and
+  // only on a miss, the screen is read again in tiles — each tile is a region
+  // capture at native resolution, which is where the small text survives.
+  const OCR_TILE_COLS = 3;
+  const OCR_TILE_ROWS = 2;
+
+  async function ocrWordsTiled({ min_conf = 40, language = 'eng', limit = 200 } = {}) {
+    if (typeof desktop.getScreenSize !== 'function') return [];
+    const size = parseStructuredContent(await desktop.getScreenSize()) ?? {};
+    const width = Number(size.width);
+    const height = Number(size.height);
+    if (!(width > 0 && height > 0)) return [];
+    const tileWidth = Math.ceil(width / OCR_TILE_COLS);
+    const tileHeight = Math.ceil(height / OCR_TILE_ROWS);
+    const words = [];
+    for (let row = 0; row < OCR_TILE_ROWS; row += 1) {
+      for (let col = 0; col < OCR_TILE_COLS; col += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const raw = await desktop.ocrWords({
+          region: [col * tileWidth, row * tileHeight, tileWidth, tileHeight],
+          min_conf,
+          language,
+        });
+        const payload = parseStructuredContent(raw) ?? {};
+        const list = Array.isArray(payload.words) ? payload.words : [];
+        for (const word of list) words.push(word);
+        if (words.length >= limit) return words.slice(0, limit);
+      }
+    }
+    return words;
   }
 
   async function readAxElements(args = {}) {

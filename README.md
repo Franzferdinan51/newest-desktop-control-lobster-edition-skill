@@ -593,6 +593,27 @@ capture/OCR failure → the tesseract path runs as before.
   aimed at TextEdit landed in the Hermes composer.
 - **`desktop_ax_snapshot` / `desktop_ax_diff` / `desktop_find` default to the
   frontmost app's window** when no `pid` is passed.
+- **`desktop_click_text` picks the match in the frontmost window.** OCR reads the
+  whole display, so "Save" also matches text behind the dialog. With several
+  matches and no `index`, it reads the frontmost window's frame (Quartz,
+  `front_window_bounds`, ~50 ms), clicks the match inside it, and reports
+  `resolved: "frontmost-window"` plus the ignored alternatives. Two matches
+  inside the frame still refuse and list candidates, tagging the ones in the
+  frontmost window. One match costs nothing extra.
+- **`desktop_decide` hints when the question is about specific text.** It reads
+  layout and state, not fine print: asked "does this show a document containing
+  `e2e-verified-90210`" it answered "no" (0.136) with the text on screen. Those
+  questions now come back with a `hint` naming `desktop_find_text`.
+- **Small text can be missed on a full-screen capture** (0 hits for "Search" in a
+  small window at any max-width; 1 hit, conf 100, as a `region` crop). So a query
+  that finds nothing is retried as a 3x2 grid of region crops at native
+  resolution (`tiled: true`); a first-pass hit and a `region` query never pay for
+  it.
+- **The plugin's Settings form configures the server.** OCR engine/binary, Python
+  path, decision and embedding model URL/names, tool policy, allow-list, dry run,
+  screenshot gate, telemetry, recipe file, rate limit, denied paths and file
+  roots live in `hermes-plugin/desktop-control/plugin.yaml`'s `config_schema` and
+  reach the Node server as `NEWEST_DC_*` env vars.
 
 End-to-end check on this Mac (v1.23.0): TextEdit opened `/tmp/e2e_note.txt`,
 focus verified via `applescript` then `cua-driver`, `cmd+a` + type put

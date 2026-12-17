@@ -1,5 +1,55 @@
 # Changelog
 
+## [1.24.0] — 2026-12-17
+
+Closes the two accuracy limits the end-to-end run exposed.
+
+### Added
+- **`desktop_click_text` resolves an ambiguous word by the frontmost window.**
+  OCR reads the whole display, so "Save" also matches text in windows behind the
+  dialog. When more than one word matches and no `index` is given, the tool now
+  reads the frontmost window's frame (`front_window_bounds`, Quartz,
+  ~50 ms — the osascript geometry fails on Chromium apps), prefers the match
+  inside it, and clicks that one, reporting
+  `resolved: "frontmost-window"`, the window, and `ignored`. If two matches are
+  inside the frame it still refuses and lists the candidates, tagging which ones
+  are in the frontmost window. A single match costs nothing extra.
+- **`front_window_bounds` helper action** (`scripts/pyautogui_action.py`):
+  frontmost layer-0 on-screen window via `CGWindowListCopyWindowInfo`.
+- **`desktop_decide` warns when the question is about specific text.** The vision
+  decision model reads layout and state, not fine print — asked "does this show
+  a document containing `e2e-verified-90210`" it answered "no" (0.136) while the
+  text was plainly on screen. Such questions now carry a `hint` pointing at
+  `desktop_find_text` / `desktop_wait_for_text`; the verdict is returned as-is.
+
+### Tested
+- 254 Node tests pass locally, 0 skipped (9 new: `rankOcrMatches` ordering with
+  and without a frame, nonsense frames, the resolve path, the still-ambiguous
+  path with `index`, the single-match fast path, the decide text hint, and the
+  tiled fallback: miss retries in tiles, region/first-pass-hit skip tiling,
+  click_text resolves a tiled-only match).
+- Measured on this Mac: `front_window_bounds` → `{pid: 1079, app: "Comet",
+  left: 144, top: 235, width: 1167, height: 1042}` in ~50 ms (Quartz); the
+  osascript geometry in `desktop_get_active_window` returned no geometry for
+  Comet at all.
+
+- **`desktop_find_text` / `desktop_click_text` retry in tiles on a miss.**
+  Small document text can be missed on a full-screen capture even at full
+  resolution ("Search" in a small TextEdit window: 0 hits on the full frame at
+  2560/3200/3840/5120 px wide, 1 hit at conf 100 when the same area is read as a
+  region crop). A query that finds nothing now reads the screen again as a 3x2
+  grid of region crops at native resolution and reports `tiled: true`. A hit on
+  the first pass never pays for this, and a `region` query never tiles.
+- **The Hermes plugin's Settings form now configures the server.** 16 server
+  knobs (OCR engine/binary, Python path, decision + embedding model URLs and
+  names, tool policy, allow-list, dry run, screenshot gate, telemetry, recipe
+  file, rate limit, denied paths, file roots) are in `config_schema` and are
+  forwarded to the spawned Node server as `NEWEST_DC_*` env vars
+  (`build_server_env` in `mcp_client.py`). Verified live: with
+  `allowed_tools=desktop_get_screen_size` the server answered
+  `Blocked: tool 'desktop_ocr' is not in NEWEST_DC_ALLOWED_TOOLS`, and the
+  control call returned `{width:2560,height:1440}`.
+
 ## [1.23.0] — 2026-12-17
 
 Found by an end-to-end computer-use run against TextEdit (launch a file → focus →
