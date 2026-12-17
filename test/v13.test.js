@@ -689,3 +689,39 @@ test('desktop_click_text is an input tool so dry-run reports instead of clicking
   assert.equal(planned.would_call, 'desktop_click_text');
   assert.equal(planned.args.text, 'Cancel');
 });
+
+test('waitForText treats interval_ms as a poll PERIOD, not extra sleep after a slow poll', async () => {
+  const { waitForText } = await import('../src/tools.js');
+  let clock = 0;
+  const sleeps = [];
+  let calls = 0;
+  const read = async () => {
+    clock += 300; // a 300 ms OCR poll
+    calls += 1;
+    return calls === 1 ? [{ text: 'Loading', conf: 90 }] : [{ text: 'Done', conf: 95, cx: 7, cy: 8 }];
+  };
+  const outcome = await waitForText({
+    read, text: 'done', timeout_ms: 5000, interval_ms: 500,
+    now: () => clock,
+    sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+  });
+  assert.equal(outcome.found, true);
+  assert.deepEqual(sleeps, [200], 'slept only the 200 ms left of the 500 ms period');
+  assert.equal(clock, 800, 'second poll landed 500 ms after the first started, not 800');
+
+  // a poll slower than the interval does not sleep the interval again, and never spins at 0
+  let clock2 = 0;
+  const sleeps2 = [];
+  let calls2 = 0;
+  const slowRead = async () => {
+    clock2 += 800;
+    calls2 += 1;
+    return calls2 === 1 ? [] : [{ text: 'Done', conf: 95 }];
+  };
+  await waitForText({
+    read: slowRead, text: 'done', timeout_ms: 5000, interval_ms: 500,
+    now: () => clock2,
+    sleep: async (ms) => { sleeps2.push(ms); clock2 += ms; },
+  });
+  assert.deepEqual(sleeps2, [25], 'floored at 25 ms instead of 0 or another 500 ms');
+});

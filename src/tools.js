@@ -529,6 +529,9 @@ export function axHash(elements = []) {
  * `read` returns the word list (as desktop_find_text does). Injected in tests so
  * the polling contract can be checked without a screen.
  */
+// Floor between OCR polls so a poll slower than the interval cannot spin the CPU.
+const POLL_FLOOR_MS = 25;
+
 export async function waitForText({
   read,
   text,
@@ -542,6 +545,7 @@ export async function waitForText({
   const started = now();
   let polls = 0;
   while (true) {
+    const pollStart = now();
     // eslint-disable-next-line no-await-in-loop
     const words = await read();
     polls += 1;
@@ -549,8 +553,15 @@ export async function waitForText({
     const elapsed = now() - started;
     if (matches.length) return { found: true, elapsed_ms: elapsed, polls, matches, _min_conf: min_conf };
     if (elapsed >= timeout_ms) return { found: false, elapsed_ms: elapsed, polls, matches: [] };
+    // The interval is the TARGET poll period, not an extra wait on top of the
+    // OCR: sleeping the full interval after a 390 ms OCR gave an 890 ms period
+    // when the caller asked for 500 ms. Sleep only what is left of the period
+    // (never negative), with a small floor so a slow poll cannot spin the CPU.
+    const pollCost = now() - pollStart;
+    const remaining = Math.max(0, timeout_ms - elapsed);
+    const wait = Math.max(POLL_FLOOR_MS, Math.min(interval_ms - pollCost, remaining));
     // eslint-disable-next-line no-await-in-loop
-    await sleep(Math.min(interval_ms, Math.max(0, timeout_ms - elapsed)));
+    await sleep(wait);
   }
 }
 

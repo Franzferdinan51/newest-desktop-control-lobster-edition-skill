@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.22.0] — 2026-12-17
+
+### Fixed
+- **`desktop_wait_for_text` slept the interval on top of the OCR.** Each poll is
+  ~390 ms, then it waited the full `interval_ms` (default 500), so the real period
+  was ~890 ms whatever the caller asked for. The interval is now a target PERIOD:
+  only the remainder after the poll is slept, floored at 25 ms so a poll slower
+  than the interval cannot spin the CPU. Live: 3 polls in 1251 ms at
+  `interval_ms: 400` (~417 ms per period).
+
+### Tested
+- 243 Node tests pass locally, 0 skipped (1 new: a 300 ms poll with
+  `interval_ms: 500` sleeps 200 ms and the next poll starts 500 ms in; an 800 ms
+  poll sleeps the 25 ms floor).
+- Live over MCP: `desktop_wait_for_text` timeout 0.9 s / interval 400 ms → 3 polls
+  in 1251 ms; "Search" found on the first poll in 383 ms.
+
+
 ## [1.21.0] — 2026-12-16
 
 ### Added

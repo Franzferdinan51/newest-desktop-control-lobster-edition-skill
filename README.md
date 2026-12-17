@@ -577,6 +577,14 @@ is spawned by a background process with no window-server session.
 Fallbacks: non-macOS host, `NEWEST_DC_OCR=tesseract`, missing `swiftc`, or any
 capture/OCR failure → the tesseract path runs as before.
 
+### `wait_for_text` interval is a period, not an extra wait
+
+Polling used to sleep the full `interval_ms` *after* each OCR (a 390 ms OCR plus a
+500 ms interval gave an 890 ms period). The interval is now the target period —
+only the time left after the poll is spent sleeping, floored at 25 ms so a poll
+slower than the interval cannot spin the CPU. Measured: 3 polls in 1251 ms with
+`interval_ms: 400` (~417 ms per period).
+
 ### OCR results are cached per frame hash
 
 The captured JPEG is hashed, and the word list is kept under that hash: finding
