@@ -30,6 +30,9 @@ provides_tools:
   - desktop_screenshot_window
   - desktop_find
   - desktop_find_image
+  - desktop_recipe_record
+  - desktop_recipe_list
+  - desktop_recipe_forget
   - desktop_decide
   - desktop_ax_snapshot
   - desktop_ax_diff
@@ -56,6 +59,7 @@ provides_tools:
   - android_logcat
   - desktop_pointer_pulse
   - desktop_click_text
+  - desktop_recipe_run
   - desktop_mouse_move
   - desktop_mouse_click
   - desktop_mouse_double_click

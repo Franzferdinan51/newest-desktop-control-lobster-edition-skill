@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (111 tools total: 69 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (115 tools total: 73 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -668,6 +668,34 @@ answers as `uncertain`. If LM Studio is not running the tool fails with a
 readable error (`decision model unreachable at http://localhost:1234/v1/systemone`)
 and nothing else changes. Env: `NEWEST_DC_LMSTUDIO_URL`,
 `NEWEST_DC_DECIDE_MODEL` (default `d1-omni-2b`), `NEWEST_DC_LMSTUDIO_KEY`.
+
+## It learns: recipes that heal themselves
+
+A task that worked once should be cheaper and more reliable the next time.
+`desktop_recipe_record` stores the steps of a successful run; `desktop_recipe_run`
+replays them, but **never trusts the old coordinates** — each click or move is
+anchored to the visible text that was under it, and the anchor is re-resolved
+against the live screen before acting.
+
+- **Recording** (`desktop_recipe_record`): pass `steps=[{tool, args}]` from the run.
+  For a `desktop_mouse_click` / `desktop_mouse_move`, the word under the click
+  point is captured from OCR as the anchor automatically; text steps
+  (`desktop_click_text`) anchor on their own text. `success: false` records a
+  failure — a failed run is never stored as a plan.
+- **Replay** (`desktop_recipe_run`): anchors heal moved buttons. A step whose
+  anchor is gone falls back to its recorded coordinates **with a warning**, or
+  fails if it had none. `dry_run: true` returns the healed plan without acting.
+  Every step still passes the normal policy / dry-run / confirm / rate gates.
+- **Scoring** (`desktop_recipe_list`): records are ranked by track record —
+  success rate, how often it has worked, recency. Recipes that keep working rise;
+  recipes that start failing sink away from the top of the list.
+- `desktop_recipe_forget` deletes one. Storage is a single JSON file at
+  `~/.cache/newest-desktop-control/recipes.json` (`NEWEST_DC_RECIPE_FILE`
+  overrides), written atomically.
+
+Live: a `hover-search` recipe anchored to "Search" recorded with `anchored: 1`,
+replayed dry (healed coordinate), then replayed for real — score climbing
+2.25 → 3.13 → 3.75 as the successes accumulate.
 
 ## Development
 

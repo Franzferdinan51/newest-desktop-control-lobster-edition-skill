@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-69 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
-111 tools in `tools/list`. Read-only tools never touch the cursor; input and
+73 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
+115 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -165,6 +165,13 @@ loopback HTTP with a bearer token (`NEWEST_DC_HTTP_TOKEN`, 32+ chars).
 
 `desktop_click_text(text, index?)` OCRs, matches and clicks the centre; refuses
 ambiguity; never clicks a missing label.
+
+### Learning from successful runs
+
+Before improvising a multi-step task, `desktop_recipe_list(query=…)` — it may
+already be learned. After a run works, `desktop_recipe_record(name, steps, success=true)`;
+replay with `desktop_recipe_run(name)` (anchors heal moved buttons; `dry_run: true`
+shows the plan). Record failures with `success=false` so a flaky recipe sinks.
 
 ### Cheap verdicts (local decision model)
 

@@ -6,6 +6,10 @@ import { createCodexBackend } from './backends/codex.js';
 import { createCuaBackend, killAppProtectionReason, evictOldScreenshots, scanForPromptInjection, resolveCuaDriverPath } from './backends/cua.js';
 import { createDesktopBackend } from './backends/desktop.js';
 import { errorResult, jsonResult } from './response.js';
+import {
+  anchorFromStep, findRecipe, isAnchorable, listRecipes, loadStore, normalizeName,
+  recordOutcome, removeRecipe, saveStore, wordAtPoint,
+} from './recipes.js';
 
 const desktopToolSpecs = [
   ['desktop_screenshot', 'Capture a desktop screenshot, optionally with region [x,y,w,h]. Pass skip_if_unchanged=true (or set NEWEST_DC_SCREENSHOT_GATE=1) to get {unchanged:true} instead of a duplicate image when the screen has not moved.', { region: { type: 'array', items: { type: 'integer' } }, format: { type: 'string', enum: ['jpg', 'png'], default: 'jpg', description: 'jpg (default) is ~7x smaller and ~5x faster on Retina screens (2 MB / 140 ms vs 14.7 MB / 739 ms). Pass png only when you need lossless pixels.' }, skip_if_unchanged: { type: 'boolean', default: false }, heartbeat_ms: { type: 'integer', default: 2000 } }],
@@ -32,6 +36,34 @@ const desktopToolSpecs = [
     },
     ['text'],
   ],
+  ['desktop_recipe_record',
+    'Save a successful task run as a reusable recipe so the same task is faster and more reliable next time. steps=[{tool, args}] from the run you just completed; pass success=false to record that an existing recipe FAILED (a failed run is never stored as a plan). For click/move steps the visible text under the click point is captured automatically as an anchor, so a replay re-finds the target instead of trusting old coordinates.',
+    {
+      name: { type: 'string', description: 'Short recipe name (slugified), e.g. "save-note".' },
+      goal: { type: 'string', description: 'What the recipe accomplishes.' },
+      steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args} in the order they worked.' },
+      success: { type: 'boolean', default: true, description: 'false = this run failed; only the failure is recorded.' },
+      notes: { type: 'string' },
+      tags: { type: 'array', items: { type: 'string' } },
+      duration_ms: { type: 'integer', default: 0 },
+    },
+    ['name', 'steps']],
+  ['desktop_recipe_list',
+    'List learned recipes ranked by track record (success rate, how often they have worked, recency). Search with query to find a recipe for a task before improvising it again.',
+    { query: { type: 'string', description: 'Optional substring match on name/goal/tags.' }, limit: { type: 'integer', default: 20 } }],
+  ['desktop_recipe_run',
+    'Replay a learned recipe. Each step whose target is text-anchored is re-resolved against the live screen first (the anchor heals moved buttons); a step whose anchor cannot be found falls back to its recorded coordinates with a warning, or fails if it had none. The outcome is recorded against the recipe, so recipes that keep working rank higher and ones that start failing drop. dry_run=true returns the healed plan without acting. Every step still passes the normal policy/dry-run/confirm gates.',
+    {
+      name: { type: 'string', description: 'Recipe name.' },
+      dry_run: { type: 'boolean', default: false, description: 'Return the healed plan and do not act.' },
+      heal: { type: 'boolean', default: true, description: 'Re-resolve text anchors against the live screen before acting.' },
+      continue_on_error: { type: 'boolean', default: false },
+      min_conf: { type: 'number', default: 60, description: 'OCR confidence for anchor resolution.' },
+    },
+    ['name']],
+  ['desktop_recipe_forget',
+    'Delete a learned recipe by name.',
+    { name: { type: 'string' } }, ['name']],
   ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
   ['desktop_key_down', 'Press and hold a key down.', { key: { type: 'string' } }, ['key']],
@@ -881,6 +913,157 @@ export function createToolRegistry(backends = {}) {
     desktop_get_active_window: (args) => desktop.getActiveWindow(args),
     desktop_find_image: (args) => desktop.findImage(args),
     desktop_scroll_direction: (args) => desktop.scrollDirection(args),
+    desktop_recipe_record: async (args) => {
+      const store = loadStore();
+      const steps = Array.isArray(args?.steps) ? args.steps : [];
+      const prepared = [];
+      let ocrWords = null;
+      for (const step of steps) {
+        const preparedStep = { tool: step?.tool, args: step?.args ?? {} };
+        let anchor = step?.anchor ?? anchorFromStep(preparedStep);
+        // A click/move step has no text to anchor on: capture the word under the
+        // point from the current screen so a replay can find it again.
+        if (!anchor && isAnchorable(preparedStep.tool)) {
+          const x = Number(preparedStep.args.x);
+          const y = Number(preparedStep.args.y);
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            if (ocrWords === null) {
+              const raw = await dispatch('desktop_find_text', { min_conf: 40, limit: 200 }, 1);
+              const payload = parseStructuredContent(raw) ?? {};
+              ocrWords = Array.isArray(payload.words)
+                ? payload.words
+                : (Array.isArray(payload.matches) ? payload.matches : []);
+            }
+            const text = wordAtPoint(ocrWords, x, y);
+            if (text) anchor = { text, source: 'ocr-at-point' };
+          }
+        }
+        if (anchor) preparedStep.anchor = anchor;
+        if (step?.note) preparedStep.note = step.note;
+        prepared.push(preparedStep);
+      }
+      try {
+        const outcome = recordOutcome(store, {
+          name: args?.name,
+          goal: args?.goal ?? '',
+          steps: prepared,
+          success: args?.success !== false,
+          notes: args?.notes ?? '',
+          tags: args?.tags ?? [],
+          duration_ms: args?.duration_ms ?? 0,
+        });
+        if (outcome.stored) saveStore(store);
+        return jsonResult({
+          stored: outcome.stored,
+          created: Boolean(outcome.created),
+          name: normalizeName(args?.name),
+          steps: prepared.length,
+          anchored: prepared.filter((step) => step.anchor).length,
+          stats: outcome.recipe?.stats ?? null,
+          score: outcome.score ?? null,
+          reason: outcome.reason,
+        });
+      } catch (error) {
+        return errorResult(error.message);
+      }
+    },
+    desktop_recipe_list: (args) => {
+      const store = loadStore();
+      const recipes = listRecipes(store, { query: args?.query ?? '', limit: args?.limit ?? 20 });
+      return jsonResult({
+        count: recipes.length,
+        total: store.recipes.length,
+        recipes: recipes.map((recipe) => ({
+          name: recipe.name,
+          goal: recipe.goal,
+          steps: recipe.steps.length,
+          anchored_steps: recipe.steps.filter((step) => step.anchor).length,
+          stats: recipe.stats,
+          score: recipe.score,
+          updated_at: recipe.updated_at,
+        })),
+      });
+    },
+    desktop_recipe_forget: (args) => {
+      const store = loadStore();
+      const removed = removeRecipe(store, args?.name);
+      if (removed) saveStore(store);
+      return jsonResult({ removed: removed > 0, name: normalizeName(args?.name) });
+    },
+    desktop_recipe_run: async (args) => {
+      const store = loadStore();
+      const recipe = findRecipe(store, args?.name);
+      if (!recipe) return errorResult(`No recipe named "${args?.name}". Use desktop_recipe_list to see what is learned.`);
+      const heal = args?.heal !== false;
+      const dryRun = args?.dry_run === true;
+      const minConf = Number(args?.min_conf ?? 60);
+      const started = Date.now();
+      const planned = [];
+      const results = [];
+      let failed = false;
+
+      for (const [index, step] of recipe.steps.entries()) {
+        const tool = step.tool;
+        const stepArgs = { ...(step.args ?? {}) };
+        const plan = { index, tool, args: stepArgs, healed: false };
+        if (heal && step.anchor?.text && isAnchorable(tool)) {
+          const raw = await dispatch('desktop_find_text', { text: step.anchor.text, min_conf: minConf, limit: 3 }, 1);
+          const payload = parseStructuredContent(raw) ?? {};
+          const match = Array.isArray(payload.matches) ? payload.matches[0] : null;
+          if (match && Number.isFinite(Number(match.cx)) && Number.isFinite(Number(match.cy))) {
+            stepArgs.x = Number(match.cx);
+            stepArgs.y = Number(match.cy);
+            plan.healed = true;
+            plan.anchor = step.anchor.text;
+          } else if (Number.isFinite(Number(stepArgs.x)) && Number.isFinite(Number(stepArgs.y))) {
+            plan.warning = `anchor "${step.anchor.text}" not on screen; using recorded coordinates`;
+          } else {
+            plan.warning = `anchor "${step.anchor.text}" not on screen and no recorded coordinates`;
+            plan.blocked = true;
+          }
+        }
+        if (dryRun) {
+          planned.push(plan);
+          if (plan.blocked) failed = true;
+          continue;
+        }
+        if (plan.blocked) {
+          results.push({ index, tool, ok: false, error: plan.warning });
+          failed = true;
+          if (!args?.continue_on_error) break;
+          continue;
+        }
+        const stepResult = await dispatch(tool, stepArgs, 1);
+        const text = (stepResult?.content ?? []).find((block) => block?.type === 'text')?.text ?? '';
+        const ok = !/^"?\s*(error|Blocked:|Invalid arguments|Unknown tool)/i.test(text) && !stepResult?.isError;
+        results.push({ index, tool, ok, healed: plan.healed, anchor: plan.anchor, warning: plan.warning, summary: text.slice(0, 300) });
+        if (!ok) {
+          failed = true;
+          if (!args?.continue_on_error) break;
+        }
+      }
+
+      if (dryRun) {
+        return jsonResult({ dry_run: true, name: recipe.name, planned, failed, steps: planned.length });
+      }
+
+      const duration = Date.now() - started;
+      try {
+        recordOutcome(store, { name: recipe.name, steps: recipe.steps, success: !failed, duration_ms: duration });
+        saveStore(store);
+      } catch { /* a stats write failure must not mask the run result */ }
+      const updated = findRecipe(loadStore(), recipe.name);
+      return jsonResult({
+        name: recipe.name,
+        ran: results.length,
+        planned: recipe.steps.length,
+        failed,
+        healed_steps: results.filter((step) => step.healed).length,
+        duration_ms: duration,
+        stats: updated?.stats ?? null,
+        results,
+      });
+    },
     desktop_run_steps: async (args) => {
       const steps = Array.isArray(args?.steps) ? args.steps : [];
       if (!steps.length) return errorResult('desktop_run_steps requires a non-empty steps array');

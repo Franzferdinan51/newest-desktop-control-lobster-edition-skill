@@ -1,6 +1,6 @@
 {
   "name": "newest-desktop-control",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "One MCP server for agent control of a real desktop: macOS, Linux, Windows, Android ADB, and an optional CUA accessibility backend. Built for Hermes Agent; also works with Codex CLI, Claude Desktop and any MCP client.",
   "type": "module",
   "main": "src/server.js",

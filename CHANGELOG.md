@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.18.0] — 2026-12-16
+
+### Added
+- **Learned recipes with anchor healing** (`src/recipes.js`):
+  - `desktop_recipe_record` — save a successful run's `steps=[{tool,args}]`. Click
+    and move steps get the word under the point captured from OCR as an anchor
+    (`source: "ocr-at-point"`); text steps anchor on their own text.
+    `success: false` records a failure for an existing recipe; a failed run is
+    never stored as a plan.
+  - `desktop_recipe_run` — replay with healing: anchored clicks/moves have their
+    coordinates re-resolved from the live screen before acting; a missing anchor
+    falls back to recorded coordinates with a warning, or fails if there were
+    none. `dry_run: true` returns the healed plan without acting;
+    `heal: false` replays raw coordinates. Each step still passes the normal
+    policy/dry-run/confirm/rate gates.
+  - `desktop_recipe_list` — ranked by track record (`scoreRecipe`: success rate ×
+    how often it worked × recency), with `query` search.
+  - `desktop_recipe_forget` — delete a recipe.
+  - Store: `~/.cache/newest-desktop-control/recipes.json`
+    (`NEWEST_DC_RECIPE_FILE`), atomic write, tolerant of a corrupt file.
+- Hermes plugin is 86 tools: `desktop_recipe_record/list/forget` in `readonly`,
+  `desktop_recipe_run` in `act`.
+
+### Changed
+- Tool count is 115 (73 desktop, 13 Android, 3 diagnostics, 26 aliases).
+
+### Tested
+- 232 Node tests pass locally, 0 skipped (12 new: store round-trip + corrupt
+  file, success/failure accounting and score movement, steps refreshed on
+  success and preserved on failure, ranking + query, names/removal, anchors,
+  `wordAtPoint`, record→heal→replay with moved coordinates, missing-anchor
+  fallback with warning).
+- Live over MCP: recipe recorded with 1 anchored step; dry run healed to the
+  current "Search" box; real run moved the cursor there (ok, healed 1);
+  score 2.25 → 3.13 → 3.75 across replays; test recipe removed afterwards.
+
+
 ## [1.17.0] — 2026-12-16
 
 ### Added
