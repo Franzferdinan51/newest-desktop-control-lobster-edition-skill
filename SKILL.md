@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-69 desktop tools, 13 Android tools, 3 diagnostics and 27 legacy aliases —
-112 tools in `tools/list`. Read-only tools never touch the cursor; input and
+68 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
+110 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -130,7 +130,7 @@ Other config targets: `npm run setup:codex`, `setup:claude-desktop`,
 ### Execution (gate these)
 
 `desktop_terminal`, `desktop_run_script`, `desktop_file_write`,
-`desktop_kill_process`, `desktop_rs_lookup`
+`desktop_kill_process`
 
 ### Android (ADB)
 
@@ -205,8 +205,7 @@ Server-side floor (applies even without the plugin, e.g. after a plain
 
 - `NEWEST_DC_TOOL_POLICY=readonly` — refuse input + dangerous tools.
 - `NEWEST_DC_TOOL_POLICY=no-dangerous` — refuse `desktop_terminal`,
-  `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`,
-  `desktop_rs_lookup`.
+  `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`.
 - `NEWEST_DC_ALLOWED_TOOLS=desktop_ocr,desktop_screenshot` — allowlist; anything
   else is refused.
 - Every dangerous call writes an `[audit] {...}` JSON line to stderr.

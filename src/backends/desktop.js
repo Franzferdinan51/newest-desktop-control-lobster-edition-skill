@@ -11,21 +11,6 @@ import { homedir, tmpdir } from 'node:os';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PY_ACTION = join(__dirname, '..', '..', 'scripts', 'pyautogui_action.py');
 
-function getDefaultRsToolPaths() {
-  return [
-    process.env.NEWEST_DC_RS_TOOL_PATH,
-    process.env.DUCKETS_RS_TOOL_PATH,
-    join(homedir(), 'Desktop', 'rs-agent-tools', 'mcp-launcher.py'),
-    join(homedir(), 'rs-agent-tools', 'mcp-launcher.py'),
-  ].filter(Boolean);
-}
-
-function resolveRsToolPath() {
-  return getDefaultRsToolPaths().find((path) => existsSync(path)) ?? null;
-}
-
-export { resolveRsToolPath, getDefaultRsToolPaths as DEFAULT_RS_TOOL_PATHS };
-
 // Interpreter resolution lives in ../python.js: NEWEST_DC_PYTHON wins, then a
 // repo-local .venv (what scripts/install.sh now creates), then the platform
 // default. Keeping it in one place stops the two backends from drifting apart.
@@ -560,14 +545,5 @@ export function createDesktopBackend(options = {}) {
       return textResult(`${stdout}${stderr}`.slice(0, 10000));
     },
 
-    async rsLookup(args = {}) {
-      const candidates = getDefaultRsToolPaths();
-      const rsToolPath = candidates.find((path) => existsSync(path)) ?? null;
-      if (!rsToolPath) throw new Error(`RS lookup helper not found. Searched: ${candidates.join(', ') || '(none)'}. Set NEWEST_DC_RS_TOOL_PATH to override, or install rs-agent-tools.`);
-      const lookupArgs = args.player ? ['player', args.player] : args.clan ? ['clan', args.clan] : null;
-      if (!lookupArgs) throw new Error('desktop_rs_lookup requires player or clan');
-      const { stdout, stderr } = await runFile(pythonCmd(), [rsToolPath, ...lookupArgs], { timeout: 15000, maxBuffer: 1024 * 1024 * 3 });
-      return textResult(`${stdout}${stderr}`.slice(0, 10000));
-    },
   };
 }

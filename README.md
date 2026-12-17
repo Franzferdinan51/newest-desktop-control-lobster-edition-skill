@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (112 tools total: 69 desktop, 13 Android, 3 diagnostics, 27 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (110 tools total: 68 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -501,7 +501,8 @@ A few protections are built in:
   `NEWEST_DC_TOOL_POLICY=readonly` refuses input + dangerous tools,
   `NEWEST_DC_TOOL_POLICY=no-dangerous` refuses `desktop_terminal`,
   `desktop_run_script`, `desktop_file_write`, `desktop_kill_process`,
-  `desktop_rs_lookup`; `NEWEST_DC_ALLOWED_TOOLS` is a comma-separated allowlist.
+  `desktop_file_write`, `desktop_kill_process`; `NEWEST_DC_ALLOWED_TOOLS` is a
+  comma-separated allowlist.
   Dangerous calls also emit an `[audit]` JSON line on stderr.
 - Arguments are validated against each tool's JSON Schema before dispatch, and
   Android `adb shell` values are quoted so the device shell cannot re-parse

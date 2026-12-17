@@ -66,7 +66,6 @@ const desktopToolSpecs = [
   ['desktop_file_read', 'Read text from a local file.', { path: { type: 'string' }, limit: { type: 'integer', default: 10000 } }, ['path']],
   ['desktop_file_write', 'Write text to a local file.', { path: { type: 'string' }, content: { type: 'string' } }, ['path', 'content']],
   ['desktop_terminal', 'Run a local shell command.', { command: { type: 'string' }, timeout: { type: 'integer', default: 30 } }, ['command']],
-  ['desktop_rs_lookup', 'Run the local RuneScape lookup helper when available.', { player: { type: 'string' }, clan: { type: 'string' } }],
   ['desktop_mouse_hover', 'Move the mouse to (x, y) and hold position; useful for triggering hover UI states.', { x: { type: 'integer' }, y: { type: 'integer' }, duration: { type: 'number', default: 0 } }, ['x', 'y']],
   ['desktop_mouse_right_click', 'Right-click on the desktop (optionally at x, y).', { x: { type: 'integer' }, y: { type: 'integer' } }],
   ['desktop_mouse_middle_click', 'Middle-click on the desktop (optionally at x, y).', { x: { type: 'integer' }, y: { type: 'integer' } }],
@@ -258,7 +257,6 @@ const aliasMap = {
   file_read: 'desktop_file_read',
   file_write: 'desktop_file_write',
   terminal: 'desktop_terminal',
-  rs_lookup: 'desktop_rs_lookup',
   computer_use_screenshot: 'desktop_screenshot',
   computer_use_mouse_move: 'desktop_mouse_move',
   computer_use_mouse_click: 'desktop_mouse_click',
@@ -697,7 +695,6 @@ export const DANGEROUS_TOOLS = new Set([
   'desktop_run_script',
   'desktop_file_write',
   'desktop_kill_process',
-  'desktop_rs_lookup',
 ]);
 
 export const INPUT_TOOLS = new Set([
@@ -979,7 +976,6 @@ export function createToolRegistry(backends = {}) {
     desktop_file_read: (args) => desktop.fileRead(args),
     desktop_file_write: (args) => desktop.fileWrite(args),
     desktop_terminal: (args) => desktop.terminal(args),
-    desktop_rs_lookup: (args) => desktop.rsLookup(args),
     desktop_mouse_hover: (args) => desktop.mouseHover(args),
     desktop_mouse_right_click: (args) => desktop.rightClick(args),
     desktop_mouse_middle_click: (args) => desktop.middleClick(args),

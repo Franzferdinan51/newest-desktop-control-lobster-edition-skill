@@ -21,7 +21,7 @@ exits with code 0 on success.
 
 ## Tool Groups
 
-This server exposes **112 tools** (including 27 compatibility aliases; 69 desktop, 13 Android, 3 diagnostics — plus the hidden `screenshot` alias). They
+This server exposes **110 tools** (including 26 compatibility aliases; 68 desktop, 13 Android, 3 diagnostics — plus the hidden `screenshot` alias). They
 fall into five buckets:
 
 ### 1. Desktop (40+ tools)
@@ -39,7 +39,6 @@ Direct control of the local desktop on macOS, Linux, or Windows.
 | **Wait / find** | `desktop_wait`, `desktop_wait_for_image`, `desktop_find_image` |
 | **OCR** | `desktop_ocr` |
 | **System** | `desktop_terminal`, `desktop_run_script`, `desktop_file_read`, `desktop_file_write`, `desktop_list_processes`, `desktop_kill_process` |
-| **Game** | `desktop_rs_lookup` (RuneScape, optional helper) |
 
 ### 2. CUA — Computer-Use Agent (12 tools, optional)
 Background-mode desktop control via [trycua/cua-driver](https://github.com/trycua/cua).
@@ -173,8 +172,6 @@ this MCP server to agents and clients you trust.** A few ground rules:
 
 | Env var | Effect |
 |---------|--------|
-| `NEWEST_DC_RS_TOOL_PATH` | Absolute path to the RuneScape lookup helper. If unset, defaults to `~/Desktop/rs-agent-tools/mcp-launcher.py` then `~/rs-agent-tools/mcp-launcher.py`. |
-| `DUCKETS_RS_TOOL_PATH` | Legacy alias for `NEWEST_DC_RS_TOOL_PATH`. Used by older DuckBot installs. |
 | `PATH` | Standard. Must include `adb` (for Android), `python3` or `python`, and `node`. |
 
 ## Verifying Your Install

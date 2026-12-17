@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.11.0] — 2026-12-16
+
+### Removed
+- **`desktop_rs_lookup`** (and its `rs_lookup` alias) — a one-off personal
+  RuneScape lookup helper that had no business being part of a general desktop
+  control server. Gone with it: the `rsLookup` backend method, the
+  `NEWEST_DC_RS_TOOL_PATH` / `DUCKETS_RS_TOOL_PATH` env overrides and the
+  `~/Desktop/rs-agent-tools` path probing, two tests that only covered those
+  paths, and the matching docs rows.
+
+### Changed
+- Tool count is 110 (68 desktop, 13 Android, 3 diagnostics, 26 aliases).
+
+### Tested
+- 190 Node tests pass locally, 0 skipped (192 minus the two RS path tests that
+  tested the removed helper).
+
+
 ## [1.10.0] — 2026-12-16
 
 ### Added
