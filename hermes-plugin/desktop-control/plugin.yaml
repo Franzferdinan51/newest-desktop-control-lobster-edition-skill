@@ -1,5 +1,5 @@
 name: desktop-control
-version: 0.1.0
+version: 0.3.0
 description: >-
   Newest Desktop Control for Hermes: drives the Node stdio MCP
   server in desktop-control-lobster-edition-skill (desktop, CUA
