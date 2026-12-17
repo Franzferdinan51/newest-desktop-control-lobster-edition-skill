@@ -51,9 +51,20 @@ the plugin) and gates the tool set:
 | `act` | mouse, keyboard, clipboard write, launch, window moves, CUA clicks, Android input | **off** — needs `allow_input_tools=true` + group `act` |
 | `dangerous` | `desktop_terminal`, `desktop_run_script`, `desktop_file_write`, `desktop_kill_process` | **off** — needs `allow_dangerous_tools=true` + group `dangerous` |
 
-Config keys: `desktop_control_repo`, `node_path`, `server_path`,
+Config keys (Hermes → Settings → Plugins → desktop-control — the form is the UI
+for these; 23 fields): `desktop_control_repo`, `node_path`, `server_path`,
 `enabled_tool_groups`, `allow_input_tools`, `allow_dangerous_tools`,
-`request_timeout_s`.
+`request_timeout_s`, plus the server knobs forwarded as `NEWEST_DC_*` when the
+form is saved: `ocr_engine`, `ocr_bin`, `python_path`, `lmstudio_url`,
+`decide_model`, `decide_vision_model`, `embed_model`, `tool_policy`,
+`allowed_tools`, `dry_run`, `screenshot_gate`, `telemetry`, `recipe_file`,
+`max_calls_per_minute`, `denied_paths`, `file_roots`. Empty string / zero means
+"leave the server default alone".
+
+macOS grant note: Screen Recording and Accessibility are keyed to the launching
+app's signature. `Hermes.app` is ad-hoc signed, so its grant is invalidated by
+every rebuild — re-grant after a Hermes update, or capture through
+`CuaDriver.app` (stable identity, already granted).
 
 ### 2. Plain MCP server registration
 
@@ -165,6 +176,22 @@ loopback HTTP with a bearer token (`NEWEST_DC_HTTP_TOKEN`, 32+ chars).
 
 `desktop_click_text(text, index?)` OCRs, matches and clicks the centre; refuses
 ambiguity; never clicks a missing label.
+
+OCR reads the whole display, so a label also matches text in windows behind the
+one you are looking at. With several matches and no `index`, the tool reads the
+frontmost window's frame and clicks the match inside it, reporting
+`resolved: "frontmost-window"` plus the ignored candidates. Two matches inside
+the frame still refuse — pass `index` from the listed candidates.
+
+A query that finds nothing is retried as a 3x2 grid of region crops at native
+resolution (`tiled: true`): small text (a button in a small dialog, a line in a
+document) is routinely missed on a full-screen capture even at full resolution.
+A first-pass hit and a `region` query never pay for this.
+
+`desktop_decide` answers about layout and state, not fine print — asked whether a
+document containing a given string is on screen it may say "no" while the text is
+plainly visible. Those questions now come back with a `hint`; use
+`desktop_find_text` / `desktop_wait_for_text` for text presence.
 
 ### Learning from successful runs
 
