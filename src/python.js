@@ -32,6 +32,24 @@ export function pythonCandidates(platform = process.platform, repoRoot = REPO_RO
   ].filter(Boolean);
 }
 
+/**
+ * Environment for Python children.
+ *
+ * A foreign PYTHONPATH leaks another installation's site-packages into our
+ * interpreter — launched from Hermes this machine gets a Python 3.14 venv on
+ * PYTHONPATH, and our Python 3.11 helper then fails with
+ * "cannot import name '_imaging' from 'PIL'". The interpreter is already
+ * resolved explicitly, so strip the search-path overrides and keep user site
+ * packages out.
+ */
+export function pythonChildEnv(base = process.env) {
+  const env = { ...base };
+  delete env.PYTHONPATH;
+  delete env.PYTHONHOME;
+  env.PYTHONNOUSERSITE = '1';
+  return env;
+}
+
 export function resolvePythonCmd(platform = process.platform, repoRoot = REPO_ROOT) {
   const [override] = [process.env.NEWEST_DC_PYTHON];
   if (override) return override;

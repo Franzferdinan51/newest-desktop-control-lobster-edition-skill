@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { runFile, runFileWithInput } from '../process.js';
-import { resolvePythonCmd } from '../python.js';
+import { resolvePythonCmd, pythonChildEnv } from '../python.js';
 import { imageResult, jsonResult, textResult } from '../response.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -94,6 +94,7 @@ async function runCuaAction(action, args = {}) {
   }
   const payload = JSON.stringify({ action, args });
   const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, {
+    env: pythonChildEnv(),
     timeout: 30000,
     env: { ...process.env, NEWEST_DC_CUA_DRIVER: cuaPath },
   });

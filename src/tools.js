@@ -961,7 +961,12 @@ export function createToolRegistry(backends = {}) {
       const payload = parseStructuredContent(raw) ?? {};
       const words = Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
       const matches = filterOcrWords(words, { text: args?.text, limit: args?.limit ?? 30 });
-      return jsonResult({ count: matches.length, total_words: words.length, matches });
+      return jsonResult({
+        count: matches.length,
+        total_words: words.length,
+        engine: payload.engine ?? 'tesseract',
+        matches,
+      });
     },
     desktop_ocr: (args) => desktop.ocr(args),
     desktop_keyboard_type: (args) => desktop.keyboardType(args),

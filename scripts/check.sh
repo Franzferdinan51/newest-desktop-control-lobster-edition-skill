@@ -150,7 +150,10 @@ check_python_deps() {
 
     checked=$((checked + 1))
     mod="$(import_name "$spec")"
-    if ! "$PYTHON_BIN" -c "import importlib; importlib.import_module('$mod')" >/dev/null 2>&1; then
+    # A foreign PYTHONPATH (e.g. Hermes's own venv for a different Python
+    # version) leaks another site-packages into this interpreter and makes
+    # working packages look broken, so the probe runs with it stripped.
+    if ! env -u PYTHONPATH -u PYTHONHOME PYTHONNOUSERSITE=1 "$PYTHON_BIN" -c "import importlib; importlib.import_module('$mod')" >/dev/null 2>&1; then
       missing+=("$spec")
     fi
   done < "$REPO_ROOT/requirements.txt"

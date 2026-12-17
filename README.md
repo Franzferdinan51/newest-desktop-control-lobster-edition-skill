@@ -553,6 +553,32 @@ Idle shutdown defaults to 120 s. Env: `NEWEST_DC_WORKER=0` or
 timeout. `node --test` runs on the one-shot path (a live child would hold the
 runner open).
 
+## Native OCR: Apple Vision first, tesseract second
+
+On macOS the OCR path now runs Apple's Vision framework through a small Swift
+helper (`scripts/ocr_vision.swift`, compiled once into
+`~/.cache/newest-desktop-control/ocr_vision`). Measured on a 5120x2880 Retina
+screen:
+
+| | tesseract | Vision |
+| --- | --- | --- |
+| `desktop_find_text` round trip | 2900 ms | **640 ms** |
+| OCR only | 3730 ms | **~290 ms** |
+| words found | 477 | 391 |
+| AX labels located | 25/30 | 24/30 |
+| mean confidence | 81 | **99** |
+
+Vision's accurate recognizer is pathological at full Retina size (25 s for
+5120x2880), so the helper downscales to 2560 wide first — which is both ~90x
+faster and finds *more* words than at full size. Word boxes are converted to
+screen points with `CGDisplayBounds`, so they stay correct even when the helper
+is spawned by a background process with no window-server session.
+
+Fallbacks: non-macOS host, `NEWEST_DC_OCR=tesseract`, missing `swiftc`, or any
+capture/OCR failure → the tesseract path runs as before. `desktop_find_text`
+reports which engine answered (`engine: "vision" | "tesseract"`). Override the
+binary location with `NEWEST_DC_OCR_BIN`.
+
 ## OCR coordinates are screen points
 
 `pyautogui` screenshots are **device pixels** (5120x2880 on a Retina Mac) while

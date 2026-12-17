@@ -2,9 +2,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageResult, jsonResult, textResult } from '../response.js';
 import { runFile, runFileWithInput } from '../process.js';
-import { resolvePythonCmd } from '../python.js';
+import { resolvePythonCmd, pythonChildEnv } from '../python.js';
 import { createFrameGate, waitForChange as waitForChangeFrames } from '../frameGate.js';
 import { createPythonWorker } from '../pyWorker.js';
+import { ocrWithVision, ensureVisionBinary, visionStatus } from './vision.js';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -80,6 +81,7 @@ function pythonWorker() {
       python,
       script: PY_ACTION,
       idleMs: Number(process.env.NEWEST_DC_WORKER_IDLE_MS ?? 120000),
+      env: pythonChildEnv(),
     });
   }
   return pyWorker;
@@ -95,22 +97,48 @@ export function pythonWorkerStatus() {
   return { enabled: pythonWorker() !== null, running: Boolean(pyWorker?.running), pid: pyWorker?.pid ?? null };
 }
 
+// Vision (macOS) first, tesseract second. The Swift helper is compiled once.
+let visionReady = null;
+async function ocrWordsNative(args = {}) {
+  if (process.env.NEWEST_DC_OCR === 'tesseract') return null;
+  if (visionReady === null) visionReady = await ensureVisionBinary();
+  if (visionReady === false) return null;
+  if (!visionStatus().available) return null;
+  return ocrWithVision(args);
+}
+
 async function runPython(action, args = {}) {
   const payload = JSON.stringify({ action, args });
   const worker = pythonWorker();
   if (worker) {
     try {
       const line = await worker.run(action, args, { timeout: pythonTimeoutMs(action, args) });
-      return line ? JSON.parse(line) : {};
+      return parseHelperOutput(line, action);
     } catch (err) {
       if (err?.code !== 'EWORKER_START') throw err;
       // Helper could not even start (wrong interpreter, missing script): fall
       // back to the one-shot path rather than failing the tool call.
     }
   }
-  const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, { timeout: pythonTimeoutMs(action, args) });
-  const text = stdout.toString('utf8').trim();
-  return text ? JSON.parse(text) : {};
+  const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, {
+    timeout: pythonTimeoutMs(action, args),
+    env: pythonChildEnv(),
+  });
+  return parseHelperOutput(stdout.toString('utf8'), action);
+}
+
+// The helper prints one JSON object. When the interpreter is broken it can
+// print a traceback instead — surface that as a readable error rather than a
+// bare JSON.parse SyntaxError.
+export function parseHelperOutput(text, action = 'unknown') {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const firstLine = trimmed.split('\n').find((line) => line.trim()) ?? '';
+    throw new Error(`python helper returned non-JSON output for "${action}": ${firstLine.slice(0, 300)}`);
+  }
 }
 
 // Flash a highlight ring where the agent is working (scripts/pointer_pulse.py).
@@ -121,7 +149,7 @@ async function runPointerPulse(args = {}) {
     '--duration-ms', String(args.duration_ms ?? 700)];
   if (args.color) argv.push('--color', String(args.color));
   if (args.dry === true) argv.push('--dry');
-  const { stdout } = await runFile(pythonCmd(), argv, { timeout: 15000 });
+  const { stdout } = await runFile(pythonCmd(), argv, { timeout: 15000, env: pythonChildEnv() });
   const text = stdout.toString('utf8').trim();
   return text ? JSON.parse(text) : {};
 }
@@ -472,7 +500,11 @@ export function createDesktopBackend(options = {}) {
     async getActiveWindow() { return jsonResult(await runPython('get_active_window')); },
     async findImage(args = {}) { return jsonResult(await runPython('find_image', args)); },
     async scrollDirection(args = {}) { await runPython('scroll_direction', args); return textResult(`Scrolled ${args.direction || 'down'}`); },
-    async ocrWords(args = {}) { return jsonResult(await runPython('ocr_words', args)); },
+    async ocrWords(args = {}) {
+      const native = await ocrWordsNative(args);
+      if (native) return jsonResult(native);
+      return jsonResult(await runPython('ocr_words', args));
+    },
     async ocr(args = {}) { const result = await runPython('ocr', args); return result.error ? textResult(`OCR error: ${result.error}`) : jsonResult({ text: result.text || '', error: result.error }); },
     async wait(args = {}) { await runPython('wait', args); return textResult(`Waited ${args.seconds || 1} seconds`); },
 

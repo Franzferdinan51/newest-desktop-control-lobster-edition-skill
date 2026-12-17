@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.13.0] — 2026-12-16
+
+### Added
+- **Apple Vision OCR** (`scripts/ocr_vision.swift` + `src/backends/vision.js`):
+  the macOS OCR path now uses VNRecognizeTextRequest instead of tesseract.
+  `desktop_find_text` round trip **2900 ms → 640 ms**; OCR itself 3730 ms → ~290
+  ms; mean confidence 81 → 99 with the same coverage against the accessibility
+  tree (24/30 vs 25/30 AX labels). The Swift helper compiles on first use into
+  `~/.cache/newest-desktop-control/ocr_vision` (`NEWEST_DC_OCR_BIN` overrides the
+  path) and is skipped entirely on non-macOS hosts, with
+  `NEWEST_DC_OCR=tesseract`, or when `swiftc` is missing.
+- `desktop_find_text` reports `engine: "vision" | "tesseract"`.
+
+### Fixed
+- **A foreign `PYTHONPATH` broke the Python helper.** Launched from Hermes, the
+  environment carries a Python 3.14 venv on `PYTHONPATH`; our Python 3.11 helper
+  then died with `cannot import name '_imaging' from 'PIL'`. Python children now
+  run with `PYTHONPATH`/`PYTHONHOME` stripped and `PYTHONNOUSERSITE=1`
+  (`pythonChildEnv()`), for both the worker and the one-shot paths and for the
+  CUA shim — and `scripts/check.sh`'s dependency probe now strips it too
+  (it had been reporting pytesseract/opencv as missing when they were installed).
+- Non-JSON helper output surfaced as a bare `JSON.parse` SyntaxError; it is now
+  `python helper returned non-JSON output for "<action>": <first line>`.
+
+### Changed
+- Vision downscales to 2560 wide before recognition: at full Retina size the
+  accurate recognizer takes ~25 s vs ~290 ms at 2560, and finds fewer words.
+
+### Tested
+- 204 Node tests pass locally, 0 skipped (8 new: platform/override status, binary
+  path override, missing-binary reason, compile-once + failure fallback, region
+  offset, full capture→OCR flow with confidence filter, region offsets in the
+  flow, failure→null fallback).
+- Live over MCP: `desktop_find_text` 629-671 ms with `engine: "vision"`;
+  `desktop_wait_for_text("Search")` found on the first poll in 669 ms (was 4.2 s).
+
+
 ## [1.12.0] — 2026-12-16
 
 ### Added
