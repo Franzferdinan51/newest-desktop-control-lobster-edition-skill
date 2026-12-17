@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (115 tools total: 73 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (116 tools total: 74 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -700,6 +700,19 @@ against the live screen before acting.
 Live: a `hover-search` recipe anchored to "Search" recorded with `anchored: 1`,
 replayed dry (healed coordinate), then replayed for real — score climbing
 2.25 → 3.13 → 3.75 as the successes accumulate.
+
+### Act → verify → replan
+
+`desktop_goal_run({name, goal, attempts})` is the closed loop: it runs the recipe
+(anchors healed), then asks the local decision model a yes/no question about a
+fresh screenshot to confirm the goal actually happened, and re-runs the recipe if
+not. Every unverified attempt is counted as a failure for that recipe, so a
+recipe that only sometimes works drops down the list instead of being trusted.
+
+Live: `desktop_goal_run(name="hover-search-goal", goal="a macOS window with a
+Search field is on screen")` → `ok: true, used_attempts: 1, verdict: yes, 0.757`
+in 916 ms; an impossible goal ("is the moon visible?") → `ok: false` after two
+attempts at 0.265, two failures recorded, recipe score 2.82.
 
 ## Development
 

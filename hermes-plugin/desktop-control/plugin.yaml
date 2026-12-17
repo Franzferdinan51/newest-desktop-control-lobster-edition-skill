@@ -59,6 +59,7 @@ provides_tools:
   - android_logcat
   - desktop_pointer_pulse
   - desktop_click_text
+  - desktop_goal_run
   - desktop_recipe_run
   - desktop_mouse_move
   - desktop_mouse_click

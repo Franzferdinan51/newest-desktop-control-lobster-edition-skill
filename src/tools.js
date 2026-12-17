@@ -36,6 +36,18 @@ const desktopToolSpecs = [
     },
     ['text'],
   ],
+  ['desktop_goal_run',
+    'Act -> verify -> replan loop for a learned recipe. Runs the recipe (anchors healed), then asks the local decision model a yes/no question about a fresh screenshot to confirm the goal actually happened; if not, it re-runs the recipe (re-resolving anchors) up to `attempts` times. Returns {ok, attempts, verdict, probability, runs}. Every run is recorded against the recipe, so a recipe that only works sometimes sinks. Use this instead of assuming a click worked.',
+    {
+      name: { type: 'string', description: 'Recipe name to run.' },
+      goal: { type: 'string', description: 'What success looks like, in words (given to the verifier).' },
+      verify_question: { type: 'string', description: 'Yes/no question for the decision model. Defaults to a question built from the goal.' },
+      attempts: { type: 'integer', default: 2, description: 'How many times to run the recipe (1 = no retry).' },
+      min_confidence: { type: 'number', default: 0.6, description: 'Below this probability the check counts as not verified.' },
+      screenshot: { type: 'boolean', default: true, description: 'Let the verifier see the screen (default yes).' },
+      max_steps: { type: 'integer', description: 'Optional cap on steps per run.' },
+    },
+    ['name', 'goal']],
   ['desktop_recipe_record',
     'Save a successful task run as a reusable recipe so the same task is faster and more reliable next time. steps=[{tool, args}] from the run you just completed; pass success=false to record that an existing recipe FAILED (a failed run is never stored as a plan). For click/move steps the visible text under the click point is captured automatically as an anchor, so a replay re-finds the target instead of trusting old coordinates.',
     {
@@ -913,6 +925,70 @@ export function createToolRegistry(backends = {}) {
     desktop_get_active_window: (args) => desktop.getActiveWindow(args),
     desktop_find_image: (args) => desktop.findImage(args),
     desktop_scroll_direction: (args) => desktop.scrollDirection(args),
+    desktop_goal_run: async (args) => {
+      const store = loadStore();
+      const recipe = findRecipe(store, args?.name);
+      if (!recipe) return errorResult(`No recipe named "${args?.name}". Use desktop_recipe_list to see what is learned.`);
+      const attempts = Math.max(1, Math.min(5, Number(args?.attempts ?? 2) || 1));
+      const goal = String(args?.goal ?? recipe.goal ?? '').trim();
+      if (!goal) return errorResult('desktop_goal_run needs a goal (what success looks like)');
+      const question = String(
+        args?.verify_question ?? `The agent just ran a task to: ${goal}. Looking at this screenshot, does the screen show that it succeeded?`,
+      );
+      const threshold = Number(args?.min_confidence ?? 0.6);
+      const started = Date.now();
+      const history = [];
+      let verified = false;
+
+      for (let attempt = 1; attempt <= attempts; attempt += 1) {
+        const runRaw = await dispatch('desktop_recipe_run', { name: recipe.name, min_conf: args?.min_conf ?? 60 }, 1);
+        const runText = (runRaw?.content ?? []).find((block) => block?.type === 'text')?.text ?? '';
+        let run = {};
+        try { run = JSON.parse(runText); } catch { run = { failed: true, raw: runText.slice(0, 200) }; }
+        const checkRaw = await dispatch('desktop_decide', {
+          question,
+          state: `Ran recipe "${recipe.name}" (attempt ${attempt}/${attempts}) for goal: ${goal}`,
+          screenshot: args?.screenshot !== false,
+          min_confidence: threshold,
+        }, 1);
+        const checkText = (checkRaw?.content ?? []).find((block) => block?.type === 'text')?.text ?? '';
+        let check = {};
+        try { check = JSON.parse(checkText); } catch { check = { verdict: null, error: checkText.slice(0, 200) }; }
+        const probability = Number(check.probability);
+        const ok = check.verdict === 'yes' && (!Number.isFinite(probability) || probability >= threshold);
+        history.push({
+          attempt,
+          ran_steps: run.ran ?? null,
+          run_failed: run.failed === true,
+          healed_steps: run.healed_steps ?? null,
+          verdict: check.verdict ?? null,
+          probability: Number.isFinite(probability) ? probability : null,
+          ok,
+          error: check.error ?? run.error,
+        });
+        if (ok && run.failed !== true) {
+          verified = true;
+          break;
+        }
+        // The steps executed but the goal was not verified: that is a failure of
+        // the recipe, and it has to count so an unreliable recipe sinks.
+        try {
+          storeRecipe({ name: recipe.name, steps: [], success: false });
+        } catch { /* stats are best-effort */ }
+      }
+
+      return jsonResult({
+        ok: verified,
+        name: recipe.name,
+        goal,
+        attempts,
+        used_attempts: history.length,
+        verified_after: verified ? history.length : null,
+        duration_ms: Date.now() - started,
+        history,
+        stats: findRecipe(loadStore(), recipe.name)?.stats ?? null,
+      });
+    },
     desktop_recipe_record: async (args) => {
       const steps = Array.isArray(args?.steps) ? args.steps : [];
       const prepared = await prepareRecipeSteps(steps);

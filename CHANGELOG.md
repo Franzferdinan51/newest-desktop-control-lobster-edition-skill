@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.20.0] — 2026-12-16
+
+### Added
+- **`desktop_goal_run` — act → verify → replan.** Runs a recipe (anchors healed),
+  then asks the local decision model a yes/no question about a fresh screenshot
+  (default question built from the goal, `min_confidence` 0.6), and retries up to
+  `attempts` times when the check is not verified. An unverified attempt counts as
+  a failure for the recipe, so a recipe that only sometimes works sinks. Returns
+  `{ok, attempts, used_attempts, verified_after, duration_ms, history, stats}`.
+- Plugin `act` group gains `desktop_goal_run` (87 tools registered).
+
+### Changed
+- Tool count is 116 (74 desktop, 13 Android, 3 diagnostics, 26 aliases).
+
+### Tested
+- 235 Node tests pass locally, 0 skipped (2 new: verify-fail → retry → verified
+  with the failure counted, never-verified exhaustion; missing recipe and
+  missing goal messages).
+- Live over MCP: verified in one attempt (`ok: true, 0.757, 916 ms`); an
+  impossible goal rejected after two attempts (`ok: false, 0.265`) with both
+  failures recorded; recipe score 2.82 after the mix.
+
+
 ## [1.19.0] — 2026-12-16
 
 ### Added

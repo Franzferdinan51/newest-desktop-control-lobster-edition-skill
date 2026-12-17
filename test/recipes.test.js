@@ -239,3 +239,73 @@ test('desktop_run_steps with recipe= records the batch on success and never on f
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('desktop_goal_run acts, verifies with the decision model, and retries on failure', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const { dir, file } = tempStore();
+  const previous = process.env.NEWEST_DC_RECIPE_FILE;
+  process.env.NEWEST_DC_RECIPE_FILE = file;
+  const runs = [];
+  const verdicts = [];
+  const desktop = {
+    ocrWords: async () => ({ content: [{ type: 'text', text: JSON.stringify({ words: [{ text: 'Save', left: 190, top: 40, width: 40, height: 20, cx: 210, cy: 50, conf: 99 }] }) }] }),
+    mouseMove: async (args) => { runs.push(args); return { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] }; },
+    decide: async (args) => {
+      const verdict = verdicts.shift() ?? { verdict: 'yes', probability: 0.9 };
+      return { content: [{ type: 'text', text: JSON.stringify({ ...verdict, screenshot_bytes: 1000 }) }] };
+    },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  try {
+    await registry.callTool('desktop_recipe_record', {
+      name: 'hover-save', goal: 'hover Save', success: true,
+      steps: [{ tool: 'desktop_mouse_move', args: { x: 210, y: 50 } }],
+    });
+
+    // first attempt not verified, second verified
+    verdicts.push({ verdict: 'no', probability: 0.2 }, { verdict: 'yes', probability: 0.88 });
+    const result = JSON.parse((await registry.callTool('desktop_goal_run', {
+      name: 'hover-save', goal: 'the cursor is over Save', attempts: 3,
+    })).content[0].text);
+    assert.equal(result.ok, true);
+    assert.equal(result.used_attempts, 2, 'retried once after the failed verification');
+    assert.equal(result.history[0].ok, false);
+    assert.equal(result.history[1].ok, true);
+    assert.equal(runs.length, 2, 'the recipe ran twice');
+    assert.equal(result.stats.successes, 3, 'record + two replays');
+
+    // a run that never verifies reports failure after the last attempt
+    verdicts.push({ verdict: 'no', probability: 0.1 }, { verdict: 'no', probability: 0.05 });
+    const bad = JSON.parse((await registry.callTool('desktop_goal_run', {
+      name: 'hover-save', goal: 'the cursor is over Save', attempts: 2,
+    })).content[0].text);
+    assert.equal(bad.ok, false);
+    assert.equal(bad.used_attempts, 2);
+    assert.equal(bad.verified_after, null);
+    // 1 (the unverified first attempt of the earlier call) + 2 attempts here
+    assert.equal(bad.stats.failures, 3, 'each unverified attempt counts against the recipe');
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_RECIPE_FILE;
+    else process.env.NEWEST_DC_RECIPE_FILE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('desktop_goal_run explains a missing recipe and a missing goal', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const { dir, file } = tempStore();
+  const previous = process.env.NEWEST_DC_RECIPE_FILE;
+  process.env.NEWEST_DC_RECIPE_FILE = file;
+  const registry = createToolRegistry({ desktop: { ocrWords: async () => ({ content: [{ type: 'text', text: '{}' }] }) }, cua: {}, android: {}, codex: {} });
+  try {
+    const missing = await registry.callTool('desktop_goal_run', { name: 'nope', goal: 'x' });
+    assert.match(missing.content[0].text, /No recipe named "nope"/);
+    await registry.callTool('desktop_recipe_record', { name: 'g', steps: [{ tool: 'desktop_click_text', args: { text: 'OK' } }], success: true });
+    const noGoal = await registry.callTool('desktop_goal_run', { name: 'g' });
+    assert.match(noGoal.content[0].text, /missing required argument 'goal'/);
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_RECIPE_FILE;
+    else process.env.NEWEST_DC_RECIPE_FILE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
