@@ -42,12 +42,16 @@ def resolve_server(settings: dict) -> tuple[str, str]:
         found = shutil.which(node)
         if found:
             node = found
-    repo = (
-        os.environ.get("DESKTOP_CONTROL_REPO")
-        or settings.get("desktop_control_repo")
-        or DEFAULT_REPO
-    ).strip()
-    server = (settings.get("server_path") or "").strip()
+    # The Settings form stores ~/... defaults, so expand a leading ~ before the
+    # path is used (a literal "~" is not a directory).
+    repo = os.path.expanduser(
+        (
+            os.environ.get("DESKTOP_CONTROL_REPO")
+            or settings.get("desktop_control_repo")
+            or DEFAULT_REPO
+        ).strip()
+    )
+    server = os.path.expanduser((settings.get("server_path") or "").strip())
     if not server:
         env_server = os.environ.get("DESKTOP_CONTROL_SERVER")
         server = env_server or os.path.join(repo, "src", "server.js")

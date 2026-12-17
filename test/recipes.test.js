@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  anchorFromStep, emptyStore, findRecipe, isAnchorable, listRecipes, loadStore,
-  normalizeName, recordOutcome, removeRecipe, saveStore, scoreRecipe, wordAtPoint,
+  anchorFromStep, emptyStore, expandHomePath, findRecipe, isAnchorable, listRecipes, loadStore,
+  normalizeName, recipeFile, recordOutcome, removeRecipe, saveStore, scoreRecipe, wordAtPoint,
 } from '../src/recipes.js';
 
 function tempStore() {
@@ -308,4 +308,15 @@ test('desktop_goal_run explains a missing recipe and a missing goal', async () =
     else process.env.NEWEST_DC_RECIPE_FILE = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+test('a configured ~/ path expands to the home directory', () => {
+  const home = homedir();
+  assert.equal(expandHomePath('~'), home);
+  assert.equal(expandHomePath('~/.cache/newest-desktop-control/recipes.json'), join(home, '.cache', 'newest-desktop-control', 'recipes.json'));
+  assert.equal(expandHomePath('/absolute/path.json'), '/absolute/path.json');
+  assert.equal(expandHomePath('relative.json'), 'relative.json');
+  // The Settings form default must point inside the home dir, not a literal "~".
+  const resolved = recipeFile({ NEWEST_DC_RECIPE_FILE: '~/.cache/newest-desktop-control/recipes.json' });
+  assert.ok(resolved.startsWith(home), `expected ${resolved} under ${home}`);
+  assert.ok(!resolved.includes('~'));
 });

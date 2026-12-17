@@ -29,8 +29,18 @@ export function clearOcrCache() {
   ocrFrameCache.clear();
 }
 
+// A leading ~/ in a configured path means the home directory: the plugin's
+// Settings form stores ~/.cache/... defaults, and a literal "~" would otherwise
+// be looked up inside the process working directory.
+export function expandHomePath(value) {
+  const text = String(value ?? '');
+  if (text === '~') return homedir();
+  if (text.startsWith('~/')) return join(homedir(), text.slice(2));
+  return text;
+}
+
 export function visionBinaryPath(env = process.env) {
-  if (env.NEWEST_DC_OCR_BIN) return env.NEWEST_DC_OCR_BIN;
+  if (env.NEWEST_DC_OCR_BIN) return expandHomePath(env.NEWEST_DC_OCR_BIN);
   return join(homedir(), '.cache', 'newest-desktop-control', 'ocr_vision');
 }
 

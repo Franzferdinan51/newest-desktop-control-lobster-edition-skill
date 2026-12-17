@@ -108,9 +108,9 @@ requires_env: []
 config_schema:
   desktop_control_repo:
     type: str
-    default: ""
+    default: "~/desktop-control-lobster-edition-skill"
     label: "Desktop-control repo folder"
-    description: "Folder with the desktop-control repo (src/server.js). Empty = ~/desktop-control-lobster-edition-skill. Env override: DESKTOP_CONTROL_REPO."
+    description: "Folder with the desktop-control repo (src/server.js); ~ expands to your home folder. Env override: DESKTOP_CONTROL_REPO."
   node_path:
     type: str
     default: "node"
@@ -144,14 +144,14 @@ config_schema:
   # --- server knobs: forwarded to the Node MCP server as NEWEST_DC_* env ---
   ocr_engine:
     type: str
-    default: ""
+    default: "auto"
     label: "OCR engine (auto | vision | tesseract)"
     description: "Empty = auto (macOS Vision, tesseract fallback). Env: NEWEST_DC_OCR."
   ocr_bin:
     type: str
-    default: ""
+    default: "~/.cache/newest-desktop-control/ocr_vision"
     label: "OCR binary path (optional)"
-    description: "Absolute path to a custom ocr_vision binary. Env: NEWEST_DC_OCR_BIN."
+    description: "Path to the Vision OCR binary; ~ expands to your home folder. Env: NEWEST_DC_OCR_BIN."
   python_path:
     type: str
     default: ""
@@ -164,22 +164,22 @@ config_schema:
     description: "LM Studio base URL used by desktop_decide / desktop_goal_score. Env: NEWEST_DC_LMSTUDIO_URL."
   decide_model:
     type: str
-    default: ""
+    default: "auto"
     label: "Decision model name"
     description: "Empty = auto (best loaded model). Env: NEWEST_DC_DECIDE_MODEL."
   decide_vision_model:
     type: str
-    default: ""
+    default: "d1-omni-2b"
     label: "Vision decision model name"
     description: "Model used when a screenshot is attached. Env: NEWEST_DC_DECIDE_VISION_MODEL."
   embed_model:
     type: str
-    default: ""
+    default: "text-embedding-nomic-embed-text-v1.5"
     label: "Embedding model name"
     description: "Used by desktop_goal_score. Env: NEWEST_DC_EMBED_MODEL."
   tool_policy:
     type: str
-    default: ""
+    default: "full"
     label: "Server tool policy (optional)"
     description: "Coarse server-side policy on top of this plugin's groups. Env: NEWEST_DC_TOOL_POLICY."
   allowed_tools:
@@ -204,9 +204,9 @@ config_schema:
     description: "Append tool-call timings to the local cache. Env: NEWEST_DC_TELEMETRY."
   recipe_file:
     type: str
-    default: ""
+    default: "~/.cache/newest-desktop-control/recipes.json"
     label: "Recipe store file (optional)"
-    description: "Where learned recipes live. Empty = ~/.cache/newest-desktop-control/recipes.json. Env: NEWEST_DC_RECIPE_FILE."
+    description: "Where learned recipes live; ~ expands to your home folder. Env: NEWEST_DC_RECIPE_FILE."
   max_calls_per_minute:
     type: int
     default: 0
@@ -215,8 +215,8 @@ config_schema:
   denied_paths:
     type: str
     default: ""
-    label: "Denied paths (comma-separated)"
-    description: "Paths file tools may never touch. Env: NEWEST_DC_DENIED_PATHS."
+    label: "Denied paths (comma-separated; empty = built-in list)"
+    description: "Paths file tools may never touch. Empty keeps the server's built-in credential list (ssh/gpg/aws/kube key dirs, password store, hermes secrets + config, Keychains, shadow/sudoers); a value here replaces it. Env: NEWEST_DC_DENIED_PATHS."
   file_roots:
     type: str
     default: ""

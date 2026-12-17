@@ -16,8 +16,16 @@ import { dirname, join } from 'node:path';
 
 export const RECIPE_VERSION = 1;
 
+// See vision.js expandHomePath: ~/ in a configured path means the home dir.
+export function expandHomePath(value) {
+  const text = String(value ?? '');
+  if (text === '~') return homedir();
+  if (text.startsWith('~/')) return join(homedir(), text.slice(2));
+  return text;
+}
+
 export function recipeFile(env = process.env) {
-  if (env.NEWEST_DC_RECIPE_FILE) return env.NEWEST_DC_RECIPE_FILE;
+  if (env.NEWEST_DC_RECIPE_FILE) return expandHomePath(env.NEWEST_DC_RECIPE_FILE);
   return join(homedir(), '.cache', 'newest-desktop-control', 'recipes.json');
 }
 
