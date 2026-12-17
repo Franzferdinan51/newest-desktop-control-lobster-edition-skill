@@ -12,12 +12,22 @@
 // fall back to tesseract.
 
 import { execFile, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { REPO_ROOT } from '../python.js';
 
 export const VISION_SOURCE = join(REPO_ROOT, 'scripts', 'ocr_vision.swift');
+
+// Frame-hash → OCR word list. Small LRU: OCR of one screen is reusable until the
+// pixels change, since the key is a hash of the captured image itself.
+const OCR_CACHE_LIMIT = 8;
+const ocrFrameCache = new Map();
+
+export function clearOcrCache() {
+  ocrFrameCache.clear();
+}
 
 export function visionBinaryPath(env = process.env) {
   if (env.NEWEST_DC_OCR_BIN) return env.NEWEST_DC_OCR_BIN;
@@ -91,6 +101,9 @@ export async function ocrWithVision(args = {}, deps = {}) {
   if (!status.available) return null;
 
   const region = Array.isArray(args.region) && args.region.length === 4 ? args.region.map(Number) : null;
+  // OCR of a frame is 257 ms and the same screen is often OCR'd several times in
+  // a row ("find Save", then "find Cancel"). Cache the word list per frame hash.
+  const cacheable = deps.cache !== false;
   const dir = deps.tmpDir ?? mkdtempSync(join(tmpdir(), 'ndc-ocr-'));
   // JPEG, not PNG: screencapture spends 419 ms encoding a 14.7 MB PNG but only
   // 130 ms on a 2 MB JPEG of the same screen, and Vision decodes the JPEG in
@@ -102,6 +115,24 @@ export async function ocrWithVision(args = {}, deps = {}) {
     captureArgs.push(shot);
     await runner('screencapture', captureArgs, { timeout: 20000 });
 
+    let frameHash = null;
+    if (cacheable) {
+      try {
+        frameHash = createHash('sha256').update(readFileSync(shot)).digest('hex');
+      } catch {
+        frameHash = null; // no file to hash (fake runner in tests) — just OCR
+      }
+    }
+    if (frameHash) {
+      const hit = ocrFrameCache.get(frameHash);
+      if (hit) {
+        const words = applyRegionOffset(hit.words, region);
+        const minConfHit = Number(args.min_conf ?? args.minConf ?? 0);
+        const filteredHit = minConfHit > 0 ? words.filter((word) => Number(word.conf) >= minConfHit) : words;
+        return { ...hit, words: filteredHit, count: filteredHit.length, cached: true, frame_hash: frameHash };
+      }
+    }
+
     const ocrArgs = [shot];
     if (region) ocrArgs.push('--screen-points', String(region[2]), String(region[3]));
     if (args.language) ocrArgs.push('--lang', args.language === 'eng' ? 'en-US' : String(args.language));
@@ -109,6 +140,17 @@ export async function ocrWithVision(args = {}, deps = {}) {
     const { stdout } = await runner(binary, ocrArgs, { timeout: 20000 });
     const payload = JSON.parse(stdout);
     if (payload.ok === false) return null;
+    if (frameHash) {
+      ocrFrameCache.set(frameHash, {
+        engine: 'vision',
+        words: payload.words ?? [],
+        coordinate_space: 'points',
+        screen: payload.screen,
+        image: payload.image,
+        ocr_image: payload.ocr_image,
+      });
+      while (ocrFrameCache.size > OCR_CACHE_LIMIT) ocrFrameCache.delete(ocrFrameCache.keys().next().value);
+    }
     const words = applyRegionOffset(payload.words ?? [], region);
     const minConf = Number(args.min_conf ?? args.minConf ?? 0);
     const filtered = minConf > 0 ? words.filter((word) => Number(word.conf) >= minConf) : words;
@@ -120,6 +162,7 @@ export async function ocrWithVision(args = {}, deps = {}) {
       screen: payload.screen,
       image: payload.image,
       ocr_image: payload.ocr_image,
+      frame_hash: frameHash ?? undefined,
     };
   } catch {
     return null;

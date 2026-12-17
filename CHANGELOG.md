@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.17.0] — 2026-12-16
+
+### Added
+- **Frame-hash OCR cache** (`src/backends/vision.js`): the captured JPEG is hashed
+  and its word list cached (8-entry LRU, `clearOcrCache()`). A repeat
+  `desktop_find_text` on an unchanged screen skips OCR entirely — **~110 ms**
+  instead of 390-530 ms — and a different frame is OCR'd again. Region results
+  are cached too (the region offset is applied on read, so one entry serves the
+  whole-frame and cropped views).
+
+### Measured / recorded
+- **The accessibility tree is not a faster path**: a `desktop_ax_snapshot` of one
+  app takes 895-2107 ms for ~320 elements via cua-driver, 3-5x slower than Vision
+  OCR of the whole screen (390 ms). `desktop_find_text` stays OCR-first; checking
+  AX before OCR would have made it slower. Documented in the README.
+- cua-driver daemon was restarted during this work; `cua-driver permissions
+  status` now reports Accessibility ✅ and Screen Recording ✅ (was "unknown").
+
+### Tested
+- 222 Node tests pass locally, 0 skipped (1 new: identical frame → one OCR for
+  two calls, changed frame → OCR again).
+- Live over MCP: find_text cold 529 ms, repeat 412 ms → cached 110 ms,
+  region find_text 178 ms.
+
+
 ## [1.16.0] — 2026-12-16
 
 ### Changed

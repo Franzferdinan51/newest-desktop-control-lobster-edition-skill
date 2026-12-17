@@ -145,3 +145,42 @@ test('ocrWithVision returns null (tesseract fallback) when capture or OCR fails'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ocrWithVision reuses the word list when the captured frame is byte-identical', async () => {
+  const { clearOcrCache, ocrWithVision } = await import('../src/backends/vision.js');
+  clearOcrCache();
+  const dir = mkdtempSync(join(tmpdir(), 'ndc-vis-'));
+  const binary = dir + '/ocr_vision';
+  writeFileSync(binary, 'fake');
+  let ocrCalls = 0;
+  let captures = 0;
+  const runner = async (command) => {
+    if (command === 'screencapture') {
+      captures += 1;
+      writeFileSync(join(dir, 'shot.jpg'), 'same-pixels');
+      return { stdout: '', stderr: '' };
+    }
+    ocrCalls += 1;
+    return { stdout: JSON.stringify({ ok: true, words: [{ text: 'Save', conf: 99, left: 1, top: 1, width: 2, height: 2, cx: 2, cy: 2 }] }), stderr: '' };
+  };
+  try {
+    const first = await ocrWithVision({}, { platform: 'darwin', env: { NEWEST_DC_OCR_BIN: binary }, runner, tmpDir: dir });
+    const second = await ocrWithVision({}, { platform: 'darwin', env: { NEWEST_DC_OCR_BIN: binary }, runner, tmpDir: dir });
+    assert.equal(ocrCalls, 1, 'OCR ran once for identical frames');
+    assert.equal(captures, 2, 'the frame was still captured to prove it is unchanged');
+    assert.equal(second.cached, true);
+    assert.equal(second.count, 1);
+    assert.equal(first.cached, undefined);
+    // a different frame is OCR'd again
+    const changing = async (command) => {
+      if (command === 'screencapture') { writeFileSync(join(dir, 'shot.jpg'), 'new-pixels'); return { stdout: '', stderr: '' }; }
+      ocrCalls += 1;
+      return { stdout: JSON.stringify({ ok: true, words: [] }), stderr: '' };
+    };
+    await ocrWithVision({}, { platform: 'darwin', env: { NEWEST_DC_OCR_BIN: binary }, runner: changing, tmpDir: dir });
+    assert.equal(ocrCalls, 2);
+  } finally {
+    clearOcrCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

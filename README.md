@@ -577,6 +577,21 @@ is spawned by a background process with no window-server session.
 Fallbacks: non-macOS host, `NEWEST_DC_OCR=tesseract`, missing `swiftc`, or any
 capture/OCR failure → the tesseract path runs as before.
 
+### OCR results are cached per frame hash
+
+The captured JPEG is hashed, and the word list is kept under that hash: finding
+"Save" and then "Cancel" on the same screen OCRs once. A repeat `desktop_find_text`
+on an unchanged screen drops to **~110 ms** (capture + hash, no OCR); a different
+frame is OCR'd again as usual. `clearOcrCache()` resets the 8-entry LRU.
+
+### The accessibility tree is NOT the fast path (measured)
+
+It is tempting to check the accessibility tree before OCR, but a full snapshot of
+one app takes **0.9-2.1 s** for ~320 elements via `cua-driver` — 3-5x slower than
+Vision OCR of the whole screen (390 ms). `desktop_find_text` therefore stays
+OCR-first; the AX tools remain for structure (labels, roles, enabled state), not
+for speed.
+
 ### Capture is the other half of the latency
 
 `screencapture -t png` spends 419 ms encoding a 14.7 MB PNG of a 5K screen;
