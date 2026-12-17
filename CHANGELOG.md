@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.15.0] — 2026-12-16
+
+### Added
+- **Nemotron support in `desktop_decide`.** Chat-style decision models
+  (`nvidia-nemotron-3.5-decision-8b-mlx@4bit`) now work alongside Liquid d1:
+  `src/decide.js` routes non-`d1` models to `/v1/chat/completions`, asks for a
+  single yes/no token with `logprobs` and normalises the yes/no token mass into
+  a probability, and constrains multiple choice with a `json_schema` enum
+  (`{"choice": …}`). Measured warm: **122 ms** yes/no, **128 ms** choice.
+- **`model: "auto"`** (new default) — reads `/api/v0/models` and uses the
+  smallest ALREADY-LOADED decision model. A cold load costs ~8 s (measured 8011
+  ms vs 425 ms warm), so auto never triggers one. Preference: `decision` type
+  (d1-omni-2b, 2.2 GB) → `llm` (Nemotron 8B, 4.8 GB) → big `vlm` only when
+  nothing else is loaded. Result carries `model` + `model_reason`.
+- **Decision cache** — identical question + state + screenshot bytes are served
+  from a 64-entry LRU in **2 ms** instead of 53-565 ms; `no_cache: true` bypasses.
+- **Vision fallback** — asking for `screenshot: true` with a chat-only model
+  (Nemotron has no vision: LM Studio answers 400 "does not support image inputs")
+  silently uses the vision-capable `d1-omni-2b` and reports `fallback_from`.
+
+### Fixed
+- `desktop_decide` dropped `choices`/`question` on the way to the chat provider
+  (it rebuilt the question spec but never forwarded the original), so a
+  multiple-choice call was answered as yes/no. Fixed and covered by a test.
+- Choice fallback no longer fuzzy-matches options shorter than 3 characters
+  ("a"/"b" matched almost any sentence); short options must come back as valid
+  JSON.
+
+### Tested
+- 221 Node tests pass locally, 0 skipped (11 new: model routing, token
+  grouping, logprob normalisation, description building, one-token yes/no with
+  logprobs, constrained choice, garbage-answer rejection, automatic routing,
+  screenshot→vision fallback, loaded-model selection incl. "never cold-load",
+  cache hit + `no_cache`).
+- Live over MCP: auto yes/no 53 ms (0.921), cached repeat 2 ms, auto choice
+  36 ms ("close the dialog" 0.799 with probability), screenshot yes/no 565 ms
+  (0.843), explicit Nemotron 122 ms / 128 ms, Nemotron+screenshot → d1 with
+  `fallback_from`, cold Nemotron load 8011 ms vs 425 ms warm.
+
+
 ## [1.14.0] — 2026-12-16
 
 ### Added

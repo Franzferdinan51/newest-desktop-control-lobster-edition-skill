@@ -512,11 +512,14 @@ export function createDesktopBackend(options = {}) {
       const spec = buildQuestions({ question: args.question, choices: args.choices, label: args.label });
       const result = await decideCall(spec, {
         state: args.state ?? '',
+        question: args.question,
+        choices: args.choices,
         images,
         label: args.label ?? 'verdict',
         model: args.model,
         baseUrl: args.base_url,
         timeout: args.timeout ?? 30000,
+        noCache: Boolean(args.no_cache),
       });
       const threshold = Number(args.min_confidence ?? 0);
       return jsonResult({

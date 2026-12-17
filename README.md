@@ -615,6 +615,27 @@ and it is not an LLM turn: the model answers in one shot.
 { "verdict": "close the dialog", "probability": 0.799, "probabilities": { … } }
 ```
 
+**Model choice (`model: "auto"` by default).** `auto` asks `/api/v0/models`
+which decision-capable models are ALREADY loaded and uses the smallest one — a
+cold load costs ~8 s, which defeats the point. `d1-omni-2b` (2.2 GB, vision)
+answers yes/no and multiple choice with probabilities; `nvidia-nemotron-3.5-decision-8b-mlx@4bit`
+(4.8 GB, chat-style, no vision) is there for harder reasoning and is picked when
+it is the loaded model — or name it explicitly. A screenshot requested from a
+chat-only model falls back to `d1-omni-2b` and reports `fallback_from`.
+
+Measured on this Mac (both models loaded):
+
+| model | yes/no | multiple choice | with screenshot |
+| --- | --- | --- | --- |
+| `d1-omni-2b` (auto default) | 53 ms | 36 ms (with probability) | 565 ms |
+| `d1-omni-2b`, cached answer | **2 ms** | — | — |
+| `nvidia-nemotron-3.5-decision-8b-mlx@4bit` | 122 ms | 128 ms | not supported (falls back) |
+| any model, cold load | ~8000 ms | — | — |
+
+Identical questions about identical context are cached (model + question +
+state + screenshot bytes, 64 entries, `no_cache: true` bypasses), so a repeated
+"is it done yet?" probe costs nothing.
+
 Use it to verify an action landed, pick the next step, or classify what the
 screen shows — cheap enough to call between steps. `screenshot: true` (or
 `region`) lets the model look at the screen; `min_confidence` flags low-confidence
