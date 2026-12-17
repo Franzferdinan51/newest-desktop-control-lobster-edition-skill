@@ -6,6 +6,7 @@ import { createCodexBackend } from './backends/codex.js';
 import { createCuaBackend, killAppProtectionReason, evictOldScreenshots, scanForPromptInjection, resolveCuaDriverPath } from './backends/cua.js';
 import { createDesktopBackend } from './backends/desktop.js';
 import { errorResult, jsonResult } from './response.js';
+import { UNRELATED_THRESHOLD, scoreAgainstGoal } from './embed.js';
 import {
   anchorFromStep, findRecipe, isAnchorable, listRecipes, loadStore, normalizeName,
   recordOutcome, removeRecipe, saveStore, wordAtPoint,
@@ -36,6 +37,15 @@ const desktopToolSpecs = [
     },
     ['text'],
   ],
+  ['desktop_goal_score',
+    'Rank candidate texts (or the current screen\'s OCR text) by topical similarity to a goal, using the embedding model on LM Studio (~10-50 ms). A cheap, model-free-ish signal in the JEPA spirit: goal and candidates in one shared space. TOPICAL ONLY — it cannot tell success from failure ("Error: could not save" scores higher than "Saved successfully"), so use desktop_decide for a yes/no verdict and this for "is this screen even about the goal" and for choosing between candidates. Embeds the screen text when candidates is omitted.',
+    {
+      goal: { type: 'string', description: 'What you are trying to achieve, in words.' },
+      candidates: { type: 'array', items: { type: 'string' }, description: 'Optional candidate texts to rank; omitted = rank the current screen text.' },
+      region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] OCR region.' },
+      limit: { type: 'integer', default: 400, description: 'Max OCR words to read from the screen.' },
+    },
+    ['goal']],
   ['desktop_goal_run',
     'Act -> verify -> replan loop for a learned recipe. Runs the recipe (anchors healed), then asks the local decision model a yes/no question about a fresh screenshot to confirm the goal actually happened; if not, it re-runs the recipe (re-resolving anchors) up to `attempts` times. Returns {ok, attempts, verdict, probability, runs}. Every run is recorded against the recipe, so a recipe that only works sometimes sinks. Use this instead of assuming a click worked.',
     {
@@ -44,6 +54,7 @@ const desktopToolSpecs = [
       verify_question: { type: 'string', description: 'Yes/no question for the decision model. Defaults to a question built from the goal.' },
       attempts: { type: 'integer', default: 2, description: 'How many times to run the recipe (1 = no retry).' },
       min_confidence: { type: 'number', default: 0.6, description: 'Below this probability the check counts as not verified.' },
+      embed: { type: 'boolean', default: false, description: 'Also record a topical embed_score per attempt (costs an extra OCR; not a verdict).' },
       screenshot: { type: 'boolean', default: true, description: 'Let the verifier see the screen (default yes).' },
       max_steps: { type: 'integer', description: 'Optional cap on steps per run.' },
     },
@@ -925,6 +936,31 @@ export function createToolRegistry(backends = {}) {
     desktop_get_active_window: (args) => desktop.getActiveWindow(args),
     desktop_find_image: (args) => desktop.findImage(args),
     desktop_scroll_direction: (args) => desktop.scrollDirection(args),
+    desktop_goal_score: async (args) => {
+      try {
+        let candidates = Array.isArray(args?.candidates) ? args.candidates.filter((c) => String(c ?? '').trim()) : [];
+        if (!candidates.length) {
+          const raw = await dispatch('desktop_find_text', {
+            region: args?.region, min_conf: 40, limit: args?.limit ?? 400,
+          }, 1);
+          const payload = parseStructuredContent(raw) ?? {};
+          const words = Array.isArray(payload.matches) ? payload.matches : [];
+          const text = words.map((word) => word.text).join(' ').trim();
+          if (!text) return errorResult('No screen text to score (OCR read 0 words). Pass candidates=[…] instead.');
+          candidates = [text];
+        }
+        const started = Date.now();
+        const result = await scoreAgainstGoal(args.goal, candidates);
+        return jsonResult({
+          ...result,
+          threshold: UNRELATED_THRESHOLD,
+          latency_ms: Date.now() - started,
+          candidates: candidates.length,
+        });
+      } catch (error) {
+        return errorResult(error.message);
+      }
+    },
     desktop_goal_run: async (args) => {
       const store = loadStore();
       const recipe = findRecipe(store, args?.name);
@@ -936,6 +972,7 @@ export function createToolRegistry(backends = {}) {
         args?.verify_question ?? `The agent just ran a task to: ${goal}. Looking at this screenshot, does the screen show that it succeeded?`,
       );
       const threshold = Number(args?.min_confidence ?? 0.6);
+      const useEmbed = args?.embed === true;
       const started = Date.now();
       const history = [];
       let verified = false;
@@ -956,8 +993,17 @@ export function createToolRegistry(backends = {}) {
         try { check = JSON.parse(checkText); } catch { check = { verdict: null, error: checkText.slice(0, 200) }; }
         const probability = Number(check.probability);
         const ok = check.verdict === 'yes' && (!Number.isFinite(probability) || probability >= threshold);
+        // Optional cheap topical signal (off by default: it costs an extra OCR).
+        let embedScore = null;
+        if (useEmbed) {
+          try {
+            const scoreRaw = await dispatch('desktop_goal_score', { goal }, 1);
+            embedScore = (parseStructuredContent(scoreRaw) ?? {}).score ?? null;
+          } catch { embedScore = null; }
+        }
         history.push({
           attempt,
+          embed_score: embedScore,
           ran_steps: run.ran ?? null,
           run_failed: run.failed === true,
           healed_steps: run.healed_steps ?? null,

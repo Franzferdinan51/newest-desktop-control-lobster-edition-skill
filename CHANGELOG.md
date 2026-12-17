@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.21.0] — 2026-12-16
+
+### Added
+- **`desktop_goal_score`** (`src/embed.js`): rank candidates — or the current
+  screen's OCR text when `candidates` is omitted — against a goal by embedding
+  similarity (LM Studio `/v1/embeddings`, nomic-embed-text v1.5, 768-dim, 10-50 ms).
+  Returns `{score, best, ranked, unrelated, topical_only}`; `unrelated: true`
+  below 0.45 (measured: an unrelated goal scored 0.400).
+  Documented limit, measured: it scores TOPIC, not polarity — "Error: could not
+  save the file" (0.749) ranks above "Saved successfully" (0.684) for a saving
+  goal, so it is a coarse gate and a ranker, never a verdict (that stays with
+  `desktop_decide`).
+- `desktop_goal_run({embed: true})` records an `embed_score` per attempt
+  (off by default: it costs an extra OCR).
+- Plugin `readonly` group gains `desktop_goal_score` (88 tools registered).
+
+### Explored, not adopted
+- Cloned `facebookresearch/jepa-wms` (Meta FAIR, arXiv 2512.24497, LeCun et al.)
+  to `~/Projects/jepa-wms` for reference only — 28 MB of source, nothing
+  installed. Its planning checkpoints need CUDA (single-GPU), conda+uv+torchcodec,
+  multi-GB weights (V-JEPA 2 ViT-g / DINOv3 ViT-L) and ~20 GB of RoboCasa assets,
+  and its environments are robot simulations, not desktop screens. This Mac has
+  19 GiB free and MPS, so it is parked until there is a screen-domain action
+  dataset.
+
+### Changed
+- Tool count is 117 (75 desktop, 13 Android, 3 diagnostics, 26 aliases).
+
+### Tested
+- 242 Node tests pass locally, 0 skipped (7 new: URL normalisation, cosine
+  edge cases, index-ordered vectors, HTTP/network errors, ranking + unrelated
+  threshold, input validation, tool-level OCR path + readable failure).
+- Live over MCP: candidates ranked 0.648 / 0.491 / 0.403 in 54 ms; screen-text
+  mode 564 ms; unrelated goal flagged at 0.400.
+
+
 ## [1.20.0] — 2026-12-16
 
 ### Added

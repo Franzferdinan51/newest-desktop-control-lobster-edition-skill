@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (116 tools total: 74 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (117 tools total: 75 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -700,6 +700,22 @@ against the live screen before acting.
 Live: a `hover-search` recipe anchored to "Search" recorded with `anchored: 1`,
 replayed dry (healed coordinate), then replayed for real — score climbing
 2.25 → 3.13 → 3.75 as the successes accumulate.
+
+### Topical goal scoring (embeddings) — and its honest limit
+
+`desktop_goal_score({goal, candidates?})` embeds the goal and candidate texts (or
+the current screen's OCR text) with `text-embedding-nomic-embed-text-v1.5` on LM
+Studio and ranks by cosine similarity — the cheap half of the JEPA idea, ~10-50 ms.
+Live: goal "a code editor showing a markdown skill file" → `Skill viewer with
+SKILL.md 0.648` > `Error: file not found 0.491` > `Buddy list 0.403`; goal "the
+moon is visible" against screen candidates → **0.400, `unrelated: true`**.
+
+**It is topical, not semantic.** Measured: with the goal "the file was saved and
+the save dialog is closed", the model scored `"Error: could not save the file"`
+**0.749** above `"Saved successfully"` **0.684**. An error message is about saving,
+so it is *closer* to a saving goal. So: use it to catch a totally wrong screen and
+to rank candidates, **never as a success verdict** — that is `desktop_decide`
+(d1 yes/no, 25-53 ms) or `desktop_goal_run`.
 
 ### Act → verify → replan
 

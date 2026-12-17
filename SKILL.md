@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-74 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
-116 tools in `tools/list`. Read-only tools never touch the cursor; input and
+75 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
+117 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
