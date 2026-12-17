@@ -6,6 +6,7 @@ import { resolvePythonCmd, pythonChildEnv } from '../python.js';
 import { createFrameGate, waitForChange as waitForChangeFrames } from '../frameGate.js';
 import { createPythonWorker } from '../pyWorker.js';
 import { ocrWithVision, ensureVisionBinary, visionStatus } from './vision.js';
+import { decide as decideCall, buildQuestions, captureForDecide } from '../decide.js';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -500,6 +501,31 @@ export function createDesktopBackend(options = {}) {
     async getActiveWindow() { return jsonResult(await runPython('get_active_window')); },
     async findImage(args = {}) { return jsonResult(await runPython('find_image', args)); },
     async scrollDirection(args = {}) { await runPython('scroll_direction', args); return textResult(`Scrolled ${args.direction || 'down'}`); },
+    async decide(args = {}) {
+      const images = [];
+      let screenshotBytes = null;
+      if (args.screenshot || args.region) {
+        const shot = await captureForDecide({ region: args.region, maxWidth: args.max_width ?? 1280 });
+        images.push(shot.dataUri);
+        screenshotBytes = shot.bytes;
+      }
+      const spec = buildQuestions({ question: args.question, choices: args.choices, label: args.label });
+      const result = await decideCall(spec, {
+        state: args.state ?? '',
+        images,
+        label: args.label ?? 'verdict',
+        model: args.model,
+        baseUrl: args.base_url,
+        timeout: args.timeout ?? 30000,
+      });
+      const threshold = Number(args.min_confidence ?? 0);
+      return jsonResult({
+        ...result,
+        screenshot_bytes: screenshotBytes,
+        uncertain: threshold > 0 ? Number(result.probability ?? 0) < threshold : false,
+      });
+    },
+
     async ocrWords(args = {}) {
       const native = await ocrWordsNative(args);
       if (native) return jsonResult(native);

@@ -128,6 +128,23 @@ const cuaToolSpecs = [
     },
   ],
   [
+    'desktop_decide',
+    'Ask the local decision model (Liquid d1 on LM Studio System One) a typed yes/no or multiple-choice question about the screen or the last action, in one fast call: ~55 ms text-only, ~700 ms with a screenshot. Returns {verdict, probability, probabilities, confidence, uncertain, latency_ms, model}. Use it for cheap verification ("did the save land?") or picking a next step; set screenshot=true (or region) to let the model look at the screen.',
+    {
+      question: { type: 'string', description: 'Yes/no question, or the shared question when choices are given.' },
+      choices: { type: 'array', items: { type: 'string' }, description: 'Optional options for a multiple-choice decision (2+ entries).' },
+      state: { type: 'string', description: 'Context: what just happened, what the screen is.' },
+      screenshot: { type: 'boolean', default: false },
+      region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] capture instead of the whole screen.' },
+      max_width: { type: 'integer', default: 1280, description: 'Screenshot width sent to the model (smaller is faster).' },
+      min_confidence: { type: 'number', default: 0, description: 'Set uncertain=true when the probability is below this.' },
+      model: { type: 'string', description: 'Decision model name (default d1-omni-2b).' },
+      base_url: { type: 'string', description: 'LM Studio base URL (default http://localhost:1234).' },
+      timeout: { type: 'integer', default: 30000 },
+    },
+    ['question'],
+  ],
+  [
     'desktop_ax_snapshot',
     'Store the accessibility tree of one window as the comparison baseline and return a compact summary {window, count, hash, elements}. Pair with desktop_ax_diff to see what an action changed.',
     {
@@ -1022,6 +1039,7 @@ export function createToolRegistry(backends = {}) {
       return jsonResult({ ...payload, apps: kept, excluded: apps.length - kept.length });
     },
     desktop_focus_app: async (args) => cua.focusApp(args ?? {}),
+    desktop_decide: (args) => desktop.decide(args),
     desktop_ax_snapshot: async (args) => {
       const snapshot = await readAxElements(args);
       axSnapshots.set(snapshot.key, { elements: snapshot.elements, at: Date.now() });

@@ -368,7 +368,7 @@ desktop_list_processes
 desktop_kill_process
 ```
 
-Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (110 tools total: 68 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
+Compatibility aliases are retained for older prompts and integrations: `mouse_click`, `keyboard`, `launch_app`, `terminal`, `computer_use_*` and friends stay in `tools/list` (111 tools total: 69 desktop, 13 Android, 3 diagnostics, 26 aliases). The bare `screenshot` alias still routes if called directly but is **hidden** from `tools/list`, because browser MCP servers already register that name.
 
 List the exact tool registry on your installed version with:
 
@@ -593,6 +593,35 @@ OCR resolution is tunable with `scale`: `1` (default) is full device pixels —
 most accurate, about 4.6 s for a full screen here; `0.5` is about 3x faster
 (1.45 s) with slightly fewer small words, and is what `desktop_wait_for_text`
 polls with.
+
+## Fast verdicts from the local decision model
+
+`desktop_decide` asks Liquid's `d1-omni-2b` on LM Studio's System One endpoint
+(`/v1/systemone`) a typed question — yes/no (`noul`) or multiple choice — and
+returns the calibrated probability. It is the same decider pattern Freefall uses,
+and it is not an LLM turn: the model answers in one shot.
+
+| call | latency |
+| --- | --- |
+| yes/no, text only | **25-53 ms** |
+| multiple choice, text only | **25 ms** |
+| yes/no with a 1280 px screenshot | **~550 ms** (capture ~460 ms + model 93 ms) |
+
+```jsonc
+// desktop_decide { question: "Did the save complete?", state: "dialog says Saved successfully" }
+{ "verdict": "yes", "probability": 0.936, "latency_ms": 53, "model": "d1-omni-2b" }
+
+// desktop_decide { question: "What should the agent do next?", choices: ["close the dialog","click Save again","wait"] }
+{ "verdict": "close the dialog", "probability": 0.799, "probabilities": { … } }
+```
+
+Use it to verify an action landed, pick the next step, or classify what the
+screen shows — cheap enough to call between steps. `screenshot: true` (or
+`region`) lets the model look at the screen; `min_confidence` flags low-confidence
+answers as `uncertain`. If LM Studio is not running the tool fails with a
+readable error (`decision model unreachable at http://localhost:1234/v1/systemone`)
+and nothing else changes. Env: `NEWEST_DC_LMSTUDIO_URL`,
+`NEWEST_DC_DECIDE_MODEL` (default `d1-omni-2b`), `NEWEST_DC_LMSTUDIO_KEY`.
 
 ## Development
 

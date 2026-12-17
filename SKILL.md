@@ -23,8 +23,8 @@ One MCP server for agent control of a real desktop: screenshots, mouse and
 keyboard, native window management, clipboard, OCR, plus an optional
 accessibility-driven CUA backend (`trycua/cua-driver`) and ADB Android control.
 
-68 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
-110 tools in `tools/list`. Read-only tools never touch the cursor; input and
+69 desktop tools, 13 Android tools, 3 diagnostics and 26 legacy aliases —
+111 tools in `tools/list`. Read-only tools never touch the cursor; input and
 shell tools are meant to be gated by the client (the bundled Hermes plugin does
 that for you).
 
@@ -165,6 +165,12 @@ loopback HTTP with a bearer token (`NEWEST_DC_HTTP_TOKEN`, 32+ chars).
 
 `desktop_click_text(text, index?)` OCRs, matches and clicks the centre; refuses
 ambiguity; never clicks a missing label.
+
+### Cheap verdicts (local decision model)
+
+`desktop_decide(question, choices?, state?, screenshot?)` → `{verdict, probability}` in
+25-550 ms from d1-omni-2b on LM Studio System One. Use it to check an action landed
+or pick the next step without an LLM turn.
 
 ### Verifying an action
 

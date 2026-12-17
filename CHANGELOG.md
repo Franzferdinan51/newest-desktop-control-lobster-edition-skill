@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.14.0] — 2026-12-16
+
+### Added
+- **`desktop_decide`** — fast typed verdicts from the local Liquid `d1-omni-2b`
+  decision model on LM Studio's System One endpoint (`/v1/systemone`), the same
+  decider pattern Freefall uses. Yes/no (`noul`) or multiple-choice, optional
+  screenshot (downscaled to 1280 px JPEG) or `region`, optional
+  `min_confidence` → `uncertain`. Measured live: yes/no text **53 ms**,
+  multiple-choice text **25 ms**, yes/no with a screenshot **554 ms** (capture
+  460 ms + model 93 ms, 200 KB JPEG). Errors are actionable
+  (`decision model unreachable at …`, `timed out after Nms — is LM Studio running…`).
+  `src/decide.js` holds the client (`systemOneUrl`, `buildQuestions`,
+  `shapeDecision`, `decide`, `captureForDecide`); env `NEWEST_DC_LMSTUDIO_URL`,
+  `NEWEST_DC_DECIDE_MODEL`, `NEWEST_DC_LMSTUDIO_KEY`.
+
+### Changed
+- Hermes plugin is 82 tools (`desktop_decide` in `readonly`).
+- Tool count is 111 (69 desktop, 13 Android, 3 diagnostics, 26 aliases).
+
+### Tested
+- 211 Node tests pass locally, 0 skipped (7 new: URL normalisation, question
+  building, reply shaping incl. junk rejection, POST + state + image, HTTP 503 /
+  unreachable errors, timeout message, tool → backend routing).
+- Live over MCP against LM Studio: `noul` 0.936 in 53 ms; choice
+  "close the dialog" 0.799 in 25 ms; screenshot yes/no 0.923 in 554 ms.
+
+
 ## [1.13.0] — 2026-12-16
 
 ### Added

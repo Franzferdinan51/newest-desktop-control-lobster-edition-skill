@@ -30,6 +30,7 @@ provides_tools:
   - desktop_screenshot_window
   - desktop_find
   - desktop_find_image
+  - desktop_decide
   - desktop_ax_snapshot
   - desktop_ax_diff
   - desktop_wait
