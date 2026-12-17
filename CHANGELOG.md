@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.12.0] — 2026-12-16
+
+### Added
+- **Warm Python helper** (`src/pyWorker.js` + `scripts/pyautogui_action.py --serve`):
+  one long-lived worker serves every desktop action as JSON lines instead of a
+  fresh `python3` + `import pyautogui` per call. Measured: **241 ms → 2 ms** per
+  simple call (10 alternating `screen_size`/`cursor_position` calls, warm-up
+  excluded); a full `desktop_screenshot` over the worker is 707 ms including the
+  18 MB payload. Requests are serialised, a start-up failure falls back to
+  one-shot (`EWORKER_START`), and a timeout/crash rejects the call and kills the
+  worker — never re-runs an action that may already have happened. Idle shutdown
+  120 s; `NEWEST_DC_NO_WORKER=1` / `NEWEST_DC_WORKER=0` / `NEWEST_DC_WORKER_IDLE_MS`.
+- **OCRd `scale` parameter** on `desktop_find_text`, `desktop_wait_for_text` and
+  `desktop_click_text`: `1` (default, full device pixels — most accurate, 4.65 s
+  for a full screen here) or `0.5` (1.45 s, about 3x faster, slightly fewer
+  small words, what `desktop_wait_for_text` polls with).
+
+### Fixed
+- **OCR coordinates were in device pixels, not screen points** — on a Retina Mac
+  every `desktop_find_text` / `desktop_click_text` coordinate was at 2x (5120 px
+  screen, 2560 pt mouse space), so a click landed far from the word it matched.
+  Boxes are now divided by the screenshot's pixels-per-point ratio (new
+  `to_point_box()` helper, offset-aware for `region`). Measured against the
+  Hermes window's AX tree: **17 of 29** labelled elements now have an OCR word
+  inside their frame, **0 of 29** did before.
+
+### Tested
+- 196 Node tests pass locally, 0 skipped (5 new worker tests: process reuse,
+  serialisation of concurrent calls, timeout-kills-and-recovers, crash
+  `EWORKER_EXIT` then restart, bad interpreter `EWORKER_START`).
+- Live over MCP with the worker: `desktop_get_screen_size` 234 ms cold → 1 ms →
+  0 ms; screenshot with the full base64 payload returned intact; `desktop_find_text`
+  returned `total_words: 408` with point-space coordinates.
+
+
 ## [1.11.0] — 2026-12-16
 
 ### Removed

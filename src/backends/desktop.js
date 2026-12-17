@@ -4,6 +4,7 @@ import { imageResult, jsonResult, textResult } from '../response.js';
 import { runFile, runFileWithInput } from '../process.js';
 import { resolvePythonCmd } from '../python.js';
 import { createFrameGate, waitForChange as waitForChangeFrames } from '../frameGate.js';
+import { createPythonWorker } from '../pyWorker.js';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -58,8 +59,55 @@ function pythonTimeoutMs(action, args = {}) {
   return Math.min(15 * 60 * 1000, Math.max(30000, waitSeconds * 1000 + 10000));
 }
 
+// One warm Python helper (scripts/pyautogui_action.py --serve) instead of one
+// process per call. NEWEST_DC_NO_WORKER=1 or NEWEST_DC_WORKER=0 disables it.
+let pyWorker = null;
+let pyWorkerPython = null;
+
+function pythonWorker() {
+  if (process.env.NEWEST_DC_NO_WORKER === '1' || process.env.NEWEST_DC_WORKER === '0') return null;
+  // `node --test` keeps a child process alive as long as its pipes are open, so
+  // the suite runs on the one-shot path; the worker has its own dedicated tests.
+  if (process.env.NODE_TEST_CONTEXT) return null;
+  const python = pythonCmd();
+  if (pyWorker && pyWorkerPython !== python) {
+    pyWorker.close();
+    pyWorker = null;
+  }
+  if (!pyWorker) {
+    pyWorkerPython = python;
+    pyWorker = createPythonWorker({
+      python,
+      script: PY_ACTION,
+      idleMs: Number(process.env.NEWEST_DC_WORKER_IDLE_MS ?? 120000),
+    });
+  }
+  return pyWorker;
+}
+
+export function closePythonWorker() {
+  if (pyWorker) pyWorker.close();
+  pyWorker = null;
+  pyWorkerPython = null;
+}
+
+export function pythonWorkerStatus() {
+  return { enabled: pythonWorker() !== null, running: Boolean(pyWorker?.running), pid: pyWorker?.pid ?? null };
+}
+
 async function runPython(action, args = {}) {
   const payload = JSON.stringify({ action, args });
+  const worker = pythonWorker();
+  if (worker) {
+    try {
+      const line = await worker.run(action, args, { timeout: pythonTimeoutMs(action, args) });
+      return line ? JSON.parse(line) : {};
+    } catch (err) {
+      if (err?.code !== 'EWORKER_START') throw err;
+      // Helper could not even start (wrong interpreter, missing script): fall
+      // back to the one-shot path rather than failing the tool call.
+    }
+  }
   const { stdout } = await runFileWithInput(pythonCmd(), [PY_ACTION], payload, { timeout: pythonTimeoutMs(action, args) });
   const text = stdout.toString('utf8').trim();
   return text ? JSON.parse(text) : {};
@@ -311,6 +359,9 @@ async function captureBuffer(args = {}, platform = process.platform) {
   if (!result?.image) throw new Error('screenshot helper returned no image data');
   return Buffer.from(result.image, 'base64');
 }
+
+// Never leave the helper running after the server exits.
+process.once('exit', () => closePythonWorker());
 
 export function createDesktopBackend(options = {}) {
   const platform = options.platform ?? process.platform;

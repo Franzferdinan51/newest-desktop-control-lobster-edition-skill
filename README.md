@@ -529,6 +529,45 @@ Codex Computer Use is proprietary. This project does not decompile, patch, re-si
 
 The Codex backend detects supported integration points and can generate compatible MCP configuration. Normal desktop functionality remains available independently through the local desktop backend.
 
+## Performance: one warm Python helper
+
+Every desktop action used to cost a fresh `python3` process: interpreter start,
+`import pyautogui`, `import PIL`, `import pytesseract`, one action, exit. The
+backend now keeps a single helper alive in `--serve` mode
+(`scripts/pyautogui_action.py --serve`): one JSON request per stdin line, one
+JSON reply per line, requests serialised so replies cannot interleave.
+
+Measured on this Mac (10 alternating `screen_size` / `cursor_position` calls,
+warm-up excluded):
+
+| Mode | Per call |
+| --- | --- |
+| one process per call (before) | 241 ms |
+| warm worker (now) | 2 ms |
+
+The worker is deliberately conservative: a start-up failure (`EWORKER_START`)
+falls back to one-shot, while a mid-action timeout or crash rejects loudly and
+kills the worker — an action that may already have happened is never retried.
+Idle shutdown defaults to 120 s. Env: `NEWEST_DC_WORKER=0` or
+`NEWEST_DC_NO_WORKER=1` disables it, `NEWEST_DC_WORKER_IDLE_MS` sets the idle
+timeout. `node --test` runs on the one-shot path (a live child would hold the
+runner open).
+
+## OCR coordinates are screen points
+
+`pyautogui` screenshots are **device pixels** (5120x2880 on a Retina Mac) while
+mouse coordinates are **points** (2560x1440). Tesseract boxes are therefore
+divided by the screenshot's pixels-per-point ratio before they are returned, so
+`desktop_find_text` / `desktop_click_text` coordinates land on the word you see.
+Measured against the Hermes window's accessibility tree: 17 of 29 labelled
+elements had an OCR word inside their frame after the fix, 0 of 29 before it
+(every coordinate was at 2x).
+
+OCR resolution is tunable with `scale`: `1` (default) is full device pixels —
+most accurate, about 4.6 s for a full screen here; `0.5` is about 3x faster
+(1.45 s) with slightly fewer small words, and is what `desktop_wait_for_text`
+polls with.
+
 ## Development
 
 Run everything before committing:

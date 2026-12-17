@@ -6,6 +6,29 @@ import sys
 import time
 
 
+def to_point_box(left, top, width, height, ratio_x, ratio_y, offset_x=0, offset_y=0):
+    """Convert a tesseract box (device pixels) into screen points.
+
+    Screenshots are device pixels (5120x2880 on a Retina Mac) while mouse
+    coordinates are points (2560x1440), so every OCR box must be divided by the
+    screenshot's pixels-per-point ratio before it can be clicked.
+    """
+    ratio_x = ratio_x or 1.0
+    ratio_y = ratio_y or 1.0
+    px_left = int(round(left / ratio_x)) + int(offset_x)
+    px_top = int(round(top / ratio_y)) + int(offset_y)
+    px_width = max(1, int(round(width / ratio_x)))
+    px_height = max(1, int(round(height / ratio_y)))
+    return {
+        "left": px_left,
+        "top": px_top,
+        "width": px_width,
+        "height": px_height,
+        "cx": px_left + px_width // 2,
+        "cy": px_top + px_height // 2,
+    }
+
+
 def main():
     # Use sys.stdin.buffer.read() for reliable binary stdin on Windows (Node.js
     # spawns Python with a pipe that can return empty from sys.stdin.read()
@@ -171,6 +194,22 @@ def main():
             if region:
                 offset_x, offset_y = int(region[0]), int(region[1])
             image = pyautogui.screenshot(region=tuple(region) if region else None)
+            # pyautogui screenshots are in DEVICE pixels (5120x2880 on a Retina
+            # Mac) while mouse coordinates are in POINTS (2560x1440). Tesseract
+            # boxes therefore have to be converted back to points or every OCR
+            # coordinate lands at 2x the intended spot.
+            screen_w, screen_h = pyautogui.size()
+            region_w = int(region[2]) if region else screen_w
+            region_h = int(region[3]) if region else screen_h
+            # Optional downscale: 0.5 is ~3x faster with slightly fewer words.
+            ocr_scale = float(args.get("scale", 1.0) or 1.0)
+            ocr_scale = max(0.2, min(1.0, ocr_scale))
+            if ocr_scale < 1.0:
+                image = image.resize(
+                    (max(1, int(image.width * ocr_scale)), max(1, int(image.height * ocr_scale))),
+                )
+            ratio_x = image.width / float(region_w) if region_w else 1.0
+            ratio_y = image.height / float(region_h) if region_h else 1.0
             data = pytesseract.image_to_data(image, lang=lang, output_type=Output.DICT)
             words = []
             for i, text in enumerate(data.get("text", [])):
@@ -183,21 +222,19 @@ def main():
                     conf = -1.0
                 if conf < min_conf:
                     continue
-                left = int(data["left"][i]) + offset_x
-                top = int(data["top"][i]) + offset_y
-                width = int(data["width"][i])
-                height = int(data["height"][i])
-                words.append({
-                    "text": word,
-                    "conf": round(conf, 1),
-                    "left": left,
-                    "top": top,
-                    "width": width,
-                    "height": height,
-                    "cx": left + width // 2,
-                    "cy": top + height // 2,
-                })
-            print(json.dumps({"words": words, "count": len(words)}))
+                box = to_point_box(
+                    int(data["left"][i]), int(data["top"][i]),
+                    int(data["width"][i]), int(data["height"][i]),
+                    ratio_x, ratio_y, offset_x, offset_y,
+                )
+                words.append({"text": word, "conf": round(conf, 1), **box})
+            print(json.dumps({
+                "words": words,
+                "count": len(words),
+                "coordinate_space": "points",
+                "screen": {"width": screen_w, "height": screen_h},
+                "ocr_scale": ocr_scale,
+            }))
         except Exception as e:
             print(json.dumps({"error": str(e), "words": [], "count": 0}))
         return
@@ -550,5 +587,56 @@ def main():
     raise SystemExit(f"unknown action: {action}")
 
 
+class _FakeStdin:
+    """Minimal stdin stand-in carrying one JSON request line (has .buffer like real stdin)."""
+
+    def __init__(self, data):
+        self._text = data
+        self.buffer = io.BytesIO(data.encode("utf-8"))
+
+    def read(self):
+        return self._text
+
+
+def serve():
+    """Long-lived worker: one JSON request per stdin line, one JSON reply per stdout line.
+
+    Actions dispatch through the same main() as one-shot mode; stdout is captured
+    per request so nothing leaks between calls. Keeping the interpreter, pyautogui,
+    PIL, pytesseract and cv2 warm is where the per-call latency used to go.
+    """
+    import contextlib
+
+    real_stdin = sys.stdin
+    out = sys.stdout
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        if line == '{"action":"__ping__"}':
+            out.write('{"ok": true, "pong": true}\n')
+            out.flush()
+            continue
+        captured = io.StringIO()
+        try:
+            sys.stdin = _FakeStdin(line)
+            with contextlib.redirect_stdout(captured):
+                main()
+        except SystemExit as exc:
+            if not captured.getvalue().strip():
+                captured.write(json.dumps({"ok": False, "error": str(exc)}))
+        except Exception as exc:  # noqa: BLE001
+            captured.write(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
+        finally:
+            sys.stdin = real_stdin
+        payload = captured.getvalue().strip() or "{}"
+        payload = " ".join(part for part in payload.splitlines() if part.strip())
+        out.write(payload + "\n")
+        out.flush()
+
+
 if __name__ == "__main__":
-    main()
+    if "--serve" in sys.argv[1:]:
+        serve()
+    else:
+        main()

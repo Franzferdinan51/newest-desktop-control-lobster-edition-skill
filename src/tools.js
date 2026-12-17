@@ -16,9 +16,9 @@ const desktopToolSpecs = [
   ['desktop_mouse_double_click', 'Double-click on the desktop.', { x: { type: 'integer' }, y: { type: 'integer' }, button: { type: 'string', default: 'left' } }],
   ['desktop_zoom', 'Crop a screen region and upscale it (1–6x) so small UI text is readable; optional ocr=true also returns the text. Returns an image block plus {width, height, scale}.', { region: { type: 'array', items: { type: 'integer' }, description: '[x, y, width, height]' }, scale: { type: 'number', default: 2 }, ocr: { type: 'boolean', default: false } }, ['region']],
   ['desktop_wait_for_change', 'Block until the screen changes (or timeout). Polls a fresh capture and compares frame hashes, so an agent can wait for a page to load or a dialog to appear instead of sleeping blindly. Returns {changed, elapsed_ms, hash, frames}.', { region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to watch only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 250 } }],
-  ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, limit: { type: 'integer', default: 30 } }],
+  ['desktop_find_text', 'Find visible text with word-level OCR and get click coordinates. Returns {count, matches:[{text, conf, left, top, width, height, cx, cy}]}. Pass text= for a case-insensitive substring filter, or omit it for every word.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, min_conf: { type: 'number', default: 40 }, language: { type: 'string', default: 'eng' }, scale: { type: 'number', default: 1, description: 'OCR resolution factor: 1 = full device pixels (most accurate, slowest), 0.5 = about 3x faster with slightly fewer small words. Coordinates are always returned in screen points.' }, limit: { type: 'integer', default: 30 } }],
   ['desktop_pointer_pulse', 'Flash a highlight ring at (x, y) for a moment so a human watching can see where the agent is acting. Borderless, topmost, self-destroying; it does not click and must not be used to interact. Returns {shown, x, y, radius, duration_ms}.', { x: { type: 'integer' }, y: { type: 'integer' }, radius: { type: 'integer', default: 36 }, duration_ms: { type: 'integer', default: 700 }, color: { type: 'string' }, dry: { type: 'boolean', default: false } }, ['x', 'y']],
-  ['desktop_wait_for_text', 'Block until the given text appears on screen (word-level OCR poll), or time out. Returns {found, elapsed_ms, polls, matches}. Use it instead of a fixed sleep after an action that opens a dialog or loads a page.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 500 }, min_conf: { type: 'number', default: 40 }, limit: { type: 'integer', default: 5 } }, ['text']],
+  ['desktop_wait_for_text', 'Block until the given text appears on screen (word-level OCR poll), or time out. Returns {found, elapsed_ms, polls, matches}. Use it instead of a fixed sleep after an action that opens a dialog or loads a page.', { text: { type: 'string' }, region: { type: 'array', items: { type: 'integer' }, description: 'Optional [x, y, width, height] to OCR only part of the screen.' }, timeout: { type: 'number', default: 10 }, interval_ms: { type: 'integer', default: 500 }, min_conf: { type: 'number', default: 40 }, scale: { type: 'number', default: 0.5, description: 'OCR resolution factor for polling; 0.5 is about 3x faster than full resolution.' }, limit: { type: 'integer', default: 5 } }, ['text']],
   ['desktop_click_text',
     'Click visible text by OCR: find words matching text, then click the centre of the match. For apps whose accessibility tree is useless (Electron canvases, games) where desktop_find returns nothing. Refuses when the text matches more than one word unless index is given, and never clicks when nothing matches.',
     {
@@ -899,6 +899,8 @@ export function createToolRegistry(backends = {}) {
             region: args?.region,
             min_conf: args?.min_conf ?? 40,
             language: args?.language ?? 'eng',
+            // Polling runs at half resolution by default: ~3x faster per poll.
+            scale: args?.scale ?? 0.5,
           });
           const payload = parseStructuredContent(raw) ?? {};
           return Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
@@ -927,6 +929,7 @@ export function createToolRegistry(backends = {}) {
         region: args?.region,
         min_conf: args?.min_conf ?? 40,
         language: 'eng',
+        scale: args?.scale,
       });
       const payload = parseStructuredContent(raw);
       const words = Array.isArray(raw?.words) ? raw.words : (payload?.words ?? []);
@@ -953,6 +956,7 @@ export function createToolRegistry(backends = {}) {
         region: args?.region,
         min_conf: args?.min_conf ?? 40,
         language: args?.language ?? 'eng',
+        scale: args?.scale,
       });
       const payload = parseStructuredContent(raw) ?? {};
       const words = Array.isArray(raw?.words) ? raw.words : (payload.words ?? []);
