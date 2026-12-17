@@ -165,6 +165,14 @@ The backend uses native macOS facilities where they are more reliable than gener
 
 Grant **Screen Recording** and **Accessibility** permissions to the application or terminal that launches the MCP server. AppleScript window operations may also require Automation permission.
 
+macOS keys these grants to the launching app's code signature. `Hermes.app` is
+ad-hoc signed, so its grant is invalidated by every app rebuild and macOS asks
+again — re-grant after a Hermes update. `CuaDriver.app` (`com.trycua.driver`) has
+a stable identity and keeps its grants across updates. If prompts become
+unbearable, capture through the daemon
+(`cua-driver call get_desktop_state '{"screenshot_out_file":"/private/tmp/shot.png"}'`,
+measured 429 ms / 11.7 MB PNG vs 154 ms / 1.8 MB JPEG for `screencapture`).
+
 ### Linux
 
 Linux uses:
