@@ -29,8 +29,9 @@ select all → type → save → verify on disk → click the text → close →
   frontmost app's window.
 
 ### Tested
-- 245 Node tests pass locally, 0 skipped (2 new: helper error surfacing, and the
-  python helper refusing an unknown key name instead of typing it).
+- 245 Node tests pass locally (2 new: helper error surfacing, and the python
+  helper refusing an unknown key name instead of typing it — that one skips on
+  CI runners, which ship no python and no pyautogui).
 - End-to-end over MCP on this Mac: opened `/tmp/e2e_note.txt` in TextEdit, focus
   verified (`via: applescript` then `cua-driver`), `cmd+a` + type put
   `e2e-verified-90210` on screen (OCR, 1 poll), `cmd+s` wrote it to disk (file
