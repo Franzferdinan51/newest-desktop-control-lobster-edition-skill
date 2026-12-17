@@ -577,6 +577,29 @@ is spawned by a background process with no window-server session.
 Fallbacks: non-macOS host, `NEWEST_DC_OCR=tesseract`, missing `swiftc`, or any
 capture/OCR failure → the tesseract path runs as before.
 
+### Input that lands where you meant it
+
+- **Hotkey names are aliased.** `cmd`, `command`, `meta`, `win` → `command`;
+  `alt`/`opt` → `option`; `ctrl` → `ctrl`; `esc`/`escape` → `esc`;
+  `return` → `enter`. Unknown names are rejected with the list of valid ones —
+  pyautogui silently dropped `cmd`, so `["cmd","a"]` used to type the letter `a`
+  into the focused app instead of selecting text.
+- **Helper failures surface.** A python helper that returns `{error: …}` now
+  raises in the tool call instead of being reported as "Pressed …".
+- **`desktop_focus_app` is verified, not assumed.** It checks the frontmost
+  window (cua-driver's `focused_pid` is reported even for an app that has no
+  window to raise), falls back to AppleScript `activate` on macOS, and answers
+  `{activated, via, frontmost}` or an explicit warning. Without this, typing
+  aimed at TextEdit landed in the Hermes composer.
+- **`desktop_ax_snapshot` / `desktop_ax_diff` / `desktop_find` default to the
+  frontmost app's window** when no `pid` is passed.
+
+End-to-end check on this Mac (v1.23.0): TextEdit opened `/tmp/e2e_note.txt`,
+focus verified via `applescript` then `cua-driver`, `cmd+a` + type put
+`e2e-verified-90210` on screen (OCR, 1 poll), `cmd+s` wrote it to disk (read back
+and matched), `desktop_find_text` → `desktop_click_text` clicked the text at
+(376, 162), `desktop_zoom` cropped it, the save sheet was dismissed with Enter.
+
 ### `wait_for_text` interval is a period, not an extra wait
 
 Polling used to sleep the full `interval_ms` *after* each OCR (a 390 ms OCR plus a

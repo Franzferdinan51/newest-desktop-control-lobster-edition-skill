@@ -29,6 +29,39 @@ def to_point_box(left, top, width, height, ratio_x, ratio_y, offset_x=0, offset_
     }
 
 
+# pyautogui only knows its own key names ("command", not "cmd"; "option", not
+# "alt"; "esc" and "escape" both work). Callers — and every LLM writing tool
+# calls — say "cmd+a", and an unknown name silently did nothing useful: the
+# modifier was dropped and the letter got typed into the focused app. Normalise
+# aliases here and refuse unknown names loudly.
+KEY_ALIASES = {
+    "cmd": "command", "command": "command", "meta": "command", "super": "command", "win": "command",
+    "ctrl": "ctrl", "control": "ctrl",
+    "alt": "option", "opt": "option", "option": "option",
+    "shift": "shift", "fn": "fn",
+    "esc": "esc", "escape": "esc",
+    "return": "enter", "enter": "enter",
+    "backspace": "backspace", "delete": "delete", "del": "delete",
+    "tab": "tab", "space": "space", "spacebar": "space",
+    "up": "up", "down": "down", "left": "left", "right": "right",
+    "home": "home", "end": "end", "pageup": "pageup", "pagedown": "pagedown",
+}
+
+
+def normalize_key(name, valid_keys):
+    """Map friendly aliases onto pyautogui key names, or raise a clear error."""
+    raw = str(name or "").strip()
+    if not raw:
+        raise ValueError("key name is empty")
+    lowered = raw.lower()
+    mapped = KEY_ALIASES.get(lowered, lowered)
+    if mapped in valid_keys:
+        return mapped
+    if raw in valid_keys:
+        return raw
+    raise ValueError(f"unknown key name {raw!r}; try one of: " + ", ".join(sorted(KEY_ALIASES)))
+
+
 def grab(region=None):
     """Screenshot as a PIL image, fast.
 
@@ -142,13 +175,17 @@ def main():
         return
 
     if action == "keyboard_press":
-        pyautogui.press(args["key"])
-        print(json.dumps({"ok": True}))
+        key = normalize_key(args["key"], pyautogui.KEYBOARD_KEYS)
+        pyautogui.press(key)
+        print(json.dumps({"ok": True, "key": key}))
         return
 
     if action == "keyboard_hotkey":
-        pyautogui.hotkey(*args["keys"])
-        print(json.dumps({"ok": True}))
+        keys = [normalize_key(key, pyautogui.KEYBOARD_KEYS) for key in args["keys"]]
+        if len(keys) < 2:
+            raise ValueError("a hotkey needs at least two keys (e.g. [\"cmd\", \"a\"])")
+        pyautogui.hotkey(*keys)
+        print(json.dumps({"ok": True, "keys": keys}))
         return
 
     if action == "cursor_position":
@@ -672,4 +709,8 @@ if __name__ == "__main__":
     if "--serve" in sys.argv[1:]:
         serve()
     else:
-        main()
+        try:
+            main()
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
+            sys.exit(1)

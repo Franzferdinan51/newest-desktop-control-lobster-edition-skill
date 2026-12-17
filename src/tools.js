@@ -5,6 +5,8 @@ import { createAndroidBackend } from './backends/android.js';
 import { createCodexBackend } from './backends/codex.js';
 import { createCuaBackend, killAppProtectionReason, evictOldScreenshots, scanForPromptInjection, resolveCuaDriverPath } from './backends/cua.js';
 import { createDesktopBackend } from './backends/desktop.js';
+import { execFile as execFileCallback } from 'node:child_process';
+import { promisify } from 'node:util';
 import { errorResult, jsonResult } from './response.js';
 import { UNRELATED_THRESHOLD, scoreAgainstGoal } from './embed.js';
 import {
@@ -1358,7 +1360,30 @@ export function createToolRegistry(backends = {}) {
       const kept = apps.filter((app) => !isExcludedApp(app));
       return jsonResult({ ...payload, apps: kept, excluded: apps.length - kept.length });
     },
-    desktop_focus_app: async (args) => cua.focusApp(args ?? {}),
+    desktop_focus_app: async (args) => {
+      const focused = parseStructuredContent(await cua.focusApp(args ?? {})) ?? {};
+      let front = await readFrontWindow();
+      const matches = () => Boolean(
+        front && (focused?.focused_pid ? front.pid === focused.focused_pid
+          : args?.name && String(front.title ?? '').toLowerCase() === String(args.name).toLowerCase()),
+      );
+      let via = matches() ? 'cua-driver' : null;
+      if (!via && args?.name) {
+        const raced = await activateWithAppleScript(args.name);
+        if (raced) {
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          front = await readFrontWindow();
+          if (matches()) via = 'applescript';
+        }
+      }
+      return jsonResult({
+        ...focused,
+        frontmost: front ? { app: front.title ?? null, pid: front.pid ?? null, bundle_id: front.bundle_id ?? null } : null,
+        activated: Boolean(via),
+        via,
+        ...(via ? {} : { warning: 'the app did not come to the front — keystrokes and clicks would go to the frontmost app instead' }),
+      });
+    },
     desktop_decide: (args) => desktop.decide(args),
     desktop_ax_snapshot: async (args) => {
       const snapshot = await readAxElements(args);
@@ -1489,14 +1514,50 @@ export function createToolRegistry(backends = {}) {
   const axSnapshots = new Map();
 
   // Fetch + normalise one window's accessibility tree.
+  const execFileAsync = promisify(execFileCallback);
+
+  // Bring an app to the front through macOS itself. cua-driver's bring_to_front
+  // reports a pid even when the app has no window to raise (TextEdit launched
+  // with no document is exactly that), and then every keystroke still lands in
+  // whatever really is frontmost — measured: text meant for TextEdit went into
+  // the Hermes composer. So focus is verified, never assumed.
+  async function activateWithAppleScript(name) {
+    if (process.platform !== 'darwin' || !name) return false;
+    try {
+      await execFileAsync('osascript', ['-e', `tell application ${JSON.stringify(String(name))} to activate`], { timeout: 8000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function readFrontWindow() {
+    try {
+      const active = parseStructuredContent(await cua.getActiveWindow()) ?? {};
+      return active.window ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The window whose AX tree to read when the caller named no pid: the frontmost
+  // app, instead of nothing (a bare desktop_ax_snapshot used to return
+  // {window: null, count: 0} because no pid was passed).
+  async function resolveAxTarget(args = {}) {
+    if (args?.pid || args?.window_id) return { pid: args?.pid, window_id: args?.window_id };
+    const front = await readFrontWindow();
+    return { pid: front?.pid, window_id: undefined };
+  }
+
   async function readAxElements(args = {}) {
-    const raw = await cua.axTree({ pid: args?.pid, window_id: args?.window_id, max_elements: args?.max_elements ?? 400 });
+    const target = await resolveAxTarget(args);
+    const raw = await cua.axTree({ pid: target.pid, window_id: target.window_id, max_elements: args?.max_elements ?? 400 });
     const payload = parseStructuredContent(raw);
     const elements = payload?.window?.elements ?? payload?.elements ?? [];
     return {
-      key: `${args?.pid ?? 'auto'}:${payload?.window?.window_id ?? args?.window_id ?? 'auto'}`,
+      key: `${target.pid ?? 'auto'}:${payload?.window?.window_id ?? target.window_id ?? 'auto'}`,
       window: payload?.window
-        ? { pid: payload.window.pid ?? args?.pid, window_id: payload.window.window_id ?? args?.window_id, title: payload.window.title ?? null }
+        ? { pid: payload.window.pid ?? target.pid, window_id: payload.window.window_id ?? target.window_id, title: payload.window.title ?? null }
         : null,
       elements: (Array.isArray(elements) ? elements : []).map((element) => ({
         element_index: element.element_index,

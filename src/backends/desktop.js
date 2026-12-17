@@ -142,6 +142,16 @@ export function parseHelperOutput(text, action = 'unknown') {
   }
 }
 
+// The python helper reports failures as {"error": ...} in an otherwise valid
+// JSON line. Ignoring that payload made a refused hotkey look like success:
+// the tool answered "Pressed desktop hotkey cmd+a" while nothing was pressed.
+export function assertHelperOk(payload, action) {
+  if (payload && typeof payload === 'object' && (payload.error || payload.ok === false)) {
+    throw new Error(`${action} failed: ${payload.error ?? 'the desktop helper reported failure'}`);
+  }
+  return payload;
+}
+
 // Flash a highlight ring where the agent is working (scripts/pointer_pulse.py).
 async function runPointerPulse(args = {}) {
   const script = join(dirname(PY_ACTION), 'pointer_pulse.py');
@@ -577,15 +587,26 @@ export function createDesktopBackend(options = {}) {
     async getMonitors() { return jsonResult(await runPython('get_monitors')); },
     async listProcesses() { return jsonResult(await runPython('list_processes')); },
     async killProcess(args = {}) { await runPython('kill_process', args); return textResult(`Killed process ${args.pid}`); },
-    async keyboardType(args = {}) { await runPython('keyboard_type', args); return textResult(`Typed ${String(args.text ?? '').length} characters on desktop`); },
+    async keyboardType(args = {}) {
+      assertHelperOk(await runPython('keyboard_type', args), 'desktop_keyboard_type');
+      return textResult(`Typed ${String(args.text ?? '').length} characters on desktop`);
+    },
     async keyboardPress(args = {}) {
       const requested = Number(args.presses ?? 1);
       if (!Number.isFinite(requested) || requested < 1) throw new Error('desktop_keyboard_press presses must be a positive number');
       const presses = Math.min(100, Math.floor(requested));
-      for (let i = 0; i < presses; i += 1) await runPython('keyboard_press', { ...args, presses: 1 });
-      return textResult(`Pressed desktop key ${args.key} ${presses} time(s)`);
+      let pressedKey = args.key;
+      for (let i = 0; i < presses; i += 1) {
+        const payload = assertHelperOk(await runPython('keyboard_press', { ...args, presses: 1 }), 'desktop_keyboard_press');
+        if (payload?.key) pressedKey = payload.key;
+      }
+      return textResult(`Pressed desktop key ${pressedKey}${pressedKey === args.key ? '' : ` (alias of ${args.key})`} ${presses} time(s)`);
     },
-    async keyboardHotkey(args = {}) { await runPython('keyboard_hotkey', args); return textResult(`Pressed desktop hotkey ${args.keys.join('+')}`); },
+    async keyboardHotkey(args = {}) {
+      const payload = assertHelperOk(await runPython('keyboard_hotkey', args), 'desktop_keyboard_hotkey');
+      const keys = Array.isArray(payload?.keys) && payload.keys.length ? payload.keys : args.keys;
+      return textResult(`Pressed desktop hotkey ${keys.join('+')}`);
+    },
     async keyboard(args = {}) { if (args.text) return this.keyboardType(args); const key = args.key ?? args.press; if (key) return this.keyboardPress({ ...args, key }); throw new Error('desktop_keyboard requires text, key, or press'); },
     async cursorPosition() { return jsonResult(await runPython('cursor_position')); },
     async getScreenSize() { return jsonResult(await runPython('screen_size')); },

@@ -725,3 +725,35 @@ test('waitForText treats interval_ms as a poll PERIOD, not extra sleep after a s
   });
   assert.deepEqual(sleeps2, [25], 'floored at 25 ms instead of 0 or another 500 ms');
 });
+
+test('assertHelperOk turns a helper-reported error into a thrown error', async () => {
+  const { assertHelperOk } = await import('../src/backends/desktop.js');
+  assert.deepEqual(assertHelperOk({ ok: true, key: 'command' }, 'desktop_keyboard_press'), { ok: true, key: 'command' });
+  assert.throws(
+    () => assertHelperOk({ ok: false, error: "ValueError: unknown key name 'cmd+a'" }, 'desktop_keyboard_hotkey'),
+    /desktop_keyboard_hotkey failed: ValueError: unknown key name/,
+  );
+  assert.throws(() => assertHelperOk({ error: 'boom' }, 'desktop_keyboard_type'), /desktop_keyboard_type failed: boom/);
+});
+
+test('the python helper rejects an unknown key name instead of silently typing it', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { join } = await import('node:path');
+  const script = join(process.cwd(), 'scripts', 'pyautogui_action.py');
+  const python = process.env.NEWEST_DC_PYTHON || join(process.cwd(), '.venv', 'bin', 'python');
+  let out = '';
+  try {
+    out = execFileSync(python, [script], {
+      input: JSON.stringify({ action: 'keyboard_hotkey', args: { keys: ['cmd+a'] } }),
+      timeout: 30000,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: '', PYTHONHOME: '', PYTHONNOUSERSITE: '1' },
+    });
+  } catch (error) {
+    out = error.stdout?.toString?.() ?? '';
+  }
+  const payload = JSON.parse(out.trim().split('\n').pop());
+  assert.equal(payload.ok, false);
+  assert.match(payload.error, /unknown key name 'cmd\+a'/);
+  assert.match(payload.error, /try one of: /);
+});

@@ -1,5 +1,50 @@
 # Changelog
 
+## [1.23.0] — 2026-12-17
+
+Found by an end-to-end computer-use run against TextEdit (launch a file → focus →
+select all → type → save → verify on disk → click the text → close → quit).
+
+### Fixed
+- **`desktop_keyboard_hotkey` typed the letter instead of pressing a combo.**
+  `pyautogui` knows `command`, not `cmd`, and an unknown key name was dropped:
+  `["cmd","a"]` put an `a` into the focused app and selected nothing. The python
+  helper now maps aliases (`cmd`/`command`/`meta`/`win` → `command`, `alt`/`opt` →
+  `option`, `ctrl` → `ctrl`, `esc`/`escape` → `esc`, `return` → `enter`, …) and
+  raises a clear error for anything unknown, so `desktop_keyboard_hotkey` answers
+  `Pressed desktop hotkey command+a`.
+- **Keyboard helpers reported success when the helper had failed.** Every
+  keyboard tool returned "Pressed …" without looking at the helper's payload; a
+  refused hotkey looked like a working one. `assertHelperOk()` now turns
+  `{error: …}` into a thrown error for `keyboard_type`, `keyboard_press` and
+  `keyboard_hotkey`.
+- **`desktop_focus_app` claimed focus it did not have.** cua-driver reports a
+  `focused_pid` even for an app with no window to raise, so keystrokes meant for
+  TextEdit landed in the Hermes composer. Focus is now verified against the
+  frontmost window, with an AppleScript `activate` fallback, and the reply says
+  `{activated, via: "cua-driver"|"applescript", frontmost}` — or a warning that
+  input would go elsewhere.
+- **`desktop_ax_snapshot` / `desktop_ax_diff` / `desktop_find` returned
+  `{window: null, count: 0}`** when no pid was passed. They now default to the
+  frontmost app's window.
+
+### Tested
+- 245 Node tests pass locally, 0 skipped (2 new: helper error surfacing, and the
+  python helper refusing an unknown key name instead of typing it).
+- End-to-end over MCP on this Mac: opened `/tmp/e2e_note.txt` in TextEdit, focus
+  verified (`via: applescript` then `cua-driver`), `cmd+a` + type put
+  `e2e-verified-90210` on screen (OCR, 1 poll), `cmd+s` wrote it to disk (file
+  read back matched), `desktop_find_text` → `desktop_click_text` hit the text at
+  (376, 162), `desktop_zoom` returned a crop, close + save sheet handled.
+
+### Known limits seen in that run
+- `desktop_click_text` picks the first OCR match anywhere on screen: asked for
+  "Save" it clicked a "save" link in another window before the dialog's button.
+- `desktop_decide` (d1-omni-2b vision) answered "no" (0.136) to "does this show a
+  document containing e2e-verified-90210" while the text was plainly on screen —
+  small on-screen text is not readable by the decision model. Use OCR for text
+  presence, `desktop_decide` for layout/state questions.
+
 ## [1.22.0] — 2026-12-17
 
 ### Fixed
