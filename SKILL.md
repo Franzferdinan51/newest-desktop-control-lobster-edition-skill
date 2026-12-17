@@ -209,6 +209,19 @@ shows the plan). Record failures with `success=false` so a flaky recipe sinks.
 25-550 ms from d1-omni-2b on LM Studio System One. Use it to check an action landed
 or pick the next step without an LLM turn.
 
+### A live end-to-end run (v1.24.0)
+
+Ten steps over the MCP against a TextEdit document, both runs 0 errors:
+launch → verified focus → `desktop_find_text` (1 hit, conf 100) →
+`desktop_click_text` → `cmd+a` → `desktop_keyboard_type` → `desktop_find_text`
+(the new text) → `cmd+s` → file on disk matches → `cmd+w` / `cmd+q`.
+
+One flake seen once: on a freshly opened window the first `cmd+a` arrived before
+the selection was live, so the typed text landed next to the old text instead of
+replacing it (`a` + new + old on disk). Give a new window ~0.5 s after
+`desktop_focus_app` before the first hotkey, and check the saved file rather than
+trusting "typed ok".
+
 ### Verifying an action
 
 `desktop_ax_snapshot(pid)` then act then `desktop_ax_diff(pid)` → what appeared
