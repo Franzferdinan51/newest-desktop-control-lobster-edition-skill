@@ -196,3 +196,46 @@ test('a recipe whose anchor vanished falls back to recorded coordinates with a w
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('desktop_run_steps with recipe= records the batch on success and never on failure', async () => {
+  const { createToolRegistry } = await import('../src/tools.js');
+  const { dir, file } = tempStore();
+  const previous = process.env.NEWEST_DC_RECIPE_FILE;
+  process.env.NEWEST_DC_RECIPE_FILE = file;
+  const desktop = {
+    ocrWords: async () => ({ content: [{ type: 'text', text: JSON.stringify({ words: [{ text: 'Save', left: 190, top: 40, width: 40, height: 20, cx: 210, cy: 50, conf: 99 }] }) }] }),
+    mouseMove: async () => ({ content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] }),
+    mouseClick: async () => { throw new Error('boom'); },
+  };
+  const registry = createToolRegistry({ desktop, cua: {}, android: {}, codex: {} });
+  try {
+    const ok = JSON.parse((await registry.callTool('desktop_run_steps', {
+      steps: [{ tool: 'desktop_mouse_move', args: { x: 210, y: 50 } }], recipe: 'Auto Save', recipe_goal: 'move to Save',
+    })).content[0].text);
+    assert.equal(ok.failed, false);
+    assert.equal(ok.recipe.stored, true);
+    assert.equal(ok.recipe.created, true);
+    assert.equal(ok.recipe.anchored, 1);
+
+    const listed = JSON.parse((await registry.callTool('desktop_recipe_list', {})).content[0].text);
+    assert.equal(listed.recipes[0].name, 'auto-save');
+    assert.equal(listed.recipes[0].stats.successes, 1);
+
+    // a failing batch (unknown tool) is never stored as a recipe…
+    const bad = JSON.parse((await registry.callTool('desktop_run_steps', {
+      steps: [{ tool: 'desktop_nope', args: {} }], recipe: 'Brand New',
+    })).content[0].text);
+    assert.equal(bad.failed, true);
+    assert.equal(bad.recipe.stored, false);
+    assert.equal(JSON.parse((await registry.callTool('desktop_recipe_list', { query: 'brand' })).content[0].text).count, 0);
+
+    // …but it does count against an existing recipe, so flaky plans sink
+    await registry.callTool('desktop_run_steps', { steps: [{ tool: 'desktop_nope', args: {} }], recipe: 'Auto Save' });
+    const after = JSON.parse((await registry.callTool('desktop_recipe_list', { query: 'auto' })).content[0].text);
+    assert.equal(after.recipes[0].stats.failures, 1);
+  } finally {
+    if (previous === undefined) delete process.env.NEWEST_DC_RECIPE_FILE;
+    else process.env.NEWEST_DC_RECIPE_FILE = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

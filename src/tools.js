@@ -64,7 +64,7 @@ const desktopToolSpecs = [
   ['desktop_recipe_forget',
     'Delete a learned recipe by name.',
     { name: { type: 'string' } }, ['name']],
-  ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false } }, ['steps']],
+  ['desktop_run_steps', 'Run several tool calls in one MCP round-trip (sequential actions with a verification snapshot). steps=[{tool, args}]; stops at the first failing step unless continue_on_error=true. Pass recipe="name" to save a successful batch as a reusable recipe automatically (clicks/moves get the visible text under them as anchors); a failing batch only counts against an existing recipe of that name. Dry-run, policy and confirm gates still apply to every step. Batch depth is 1 (no nested batches).', { steps: { type: 'array', items: { type: 'object' }, description: 'Array of {tool, args}.' }, continue_on_error: { type: 'boolean', default: false }, return_state: { type: 'boolean', default: false }, recipe: { type: 'string', description: 'Optional recipe name: record this batch on success.' }, recipe_goal: { type: 'string', description: 'What the recipe accomplishes.' }, duration_ms: { type: 'integer', default: 0 } }, ['steps']],
   ['desktop_ocr', 'Extract text from screen using OCR (optional region). Useful for reading UI text.', { region: { type: 'array', items: { type: 'integer' } }, language: { type: 'string', default: 'eng' } }],
   ['desktop_key_down', 'Press and hold a key down.', { key: { type: 'string' } }, ['key']],
   ['desktop_key_up', 'Release a held key.', { key: { type: 'string' } }, ['key']],
@@ -914,36 +914,10 @@ export function createToolRegistry(backends = {}) {
     desktop_find_image: (args) => desktop.findImage(args),
     desktop_scroll_direction: (args) => desktop.scrollDirection(args),
     desktop_recipe_record: async (args) => {
-      const store = loadStore();
       const steps = Array.isArray(args?.steps) ? args.steps : [];
-      const prepared = [];
-      let ocrWords = null;
-      for (const step of steps) {
-        const preparedStep = { tool: step?.tool, args: step?.args ?? {} };
-        let anchor = step?.anchor ?? anchorFromStep(preparedStep);
-        // A click/move step has no text to anchor on: capture the word under the
-        // point from the current screen so a replay can find it again.
-        if (!anchor && isAnchorable(preparedStep.tool)) {
-          const x = Number(preparedStep.args.x);
-          const y = Number(preparedStep.args.y);
-          if (Number.isFinite(x) && Number.isFinite(y)) {
-            if (ocrWords === null) {
-              const raw = await dispatch('desktop_find_text', { min_conf: 40, limit: 200 }, 1);
-              const payload = parseStructuredContent(raw) ?? {};
-              ocrWords = Array.isArray(payload.words)
-                ? payload.words
-                : (Array.isArray(payload.matches) ? payload.matches : []);
-            }
-            const text = wordAtPoint(ocrWords, x, y);
-            if (text) anchor = { text, source: 'ocr-at-point' };
-          }
-        }
-        if (anchor) preparedStep.anchor = anchor;
-        if (step?.note) preparedStep.note = step.note;
-        prepared.push(preparedStep);
-      }
+      const prepared = await prepareRecipeSteps(steps);
       try {
-        const outcome = recordOutcome(store, {
+        const outcome = storeRecipe({
           name: args?.name,
           goal: args?.goal ?? '',
           steps: prepared,
@@ -952,7 +926,6 @@ export function createToolRegistry(backends = {}) {
           tags: args?.tags ?? [],
           duration_ms: args?.duration_ms ?? 0,
         });
-        if (outcome.stored) saveStore(store);
         return jsonResult({
           stored: outcome.stored,
           created: Boolean(outcome.created),
@@ -1087,6 +1060,36 @@ export function createToolRegistry(backends = {}) {
         }
       }
       const payload = { ran: results.length, planned: steps.length, failed, results };
+      // Learning on the way through: name the batch and a successful run is
+      // saved as a recipe automatically (a failed one only counts against an
+      // existing recipe of that name).
+      const recipeName = typeof args?.recipe === 'string' && args.recipe.trim() ? args.recipe.trim() : null;
+      if (recipeName) {
+        try {
+          if (failed) {
+            const outcome = storeRecipe({ name: recipeName, steps: [], success: false });
+            payload.recipe = { name: normalizeName(recipeName), stored: false, recorded_failure: Boolean(outcome.recipe) };
+          } else {
+            const prepared = await prepareRecipeSteps(steps);
+            const outcome = storeRecipe({
+              name: recipeName,
+              goal: args?.recipe_goal ?? '',
+              steps: prepared,
+              success: true,
+              duration_ms: args?.duration_ms ?? 0,
+            });
+            payload.recipe = {
+              name: normalizeName(recipeName),
+              stored: outcome.stored,
+              created: Boolean(outcome.created),
+              anchored: prepared.filter((step) => step.anchor).length,
+              score: outcome.score ?? null,
+            };
+          }
+        } catch (error) {
+          payload.recipe = { name: recipeName, stored: false, error: error.message };
+        }
+      }
       if (args?.return_state === true) payload.state = await stateSnapshot(args ?? {});
       return jsonResult(payload);
     },
@@ -1389,6 +1392,45 @@ export function createToolRegistry(backends = {}) {
     } catch (error) {
       return { error: String(error?.message ?? error) };
     }
+  }
+
+  // Shared recipe helpers: derive anchors from the live screen, then store.
+  async function prepareRecipeSteps(steps = []) {
+    const prepared = [];
+    let ocrWords = null;
+    for (const step of steps) {
+      const preparedStep = { tool: step?.tool, args: step?.args ?? {} };
+      let anchor = step?.anchor ?? anchorFromStep(preparedStep);
+      if (!anchor && isAnchorable(preparedStep.tool)) {
+        const x = Number(preparedStep.args.x);
+        const y = Number(preparedStep.args.y);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          if (ocrWords === null) {
+            const raw = await dispatch('desktop_find_text', { min_conf: 40, limit: 200 }, 1);
+            const payload = parseStructuredContent(raw) ?? {};
+            ocrWords = Array.isArray(payload.words)
+              ? payload.words
+              : (Array.isArray(payload.matches) ? payload.matches : []);
+          }
+          const text = wordAtPoint(ocrWords, x, y);
+          if (text) anchor = { text, source: 'ocr-at-point' };
+        }
+      }
+      if (anchor) preparedStep.anchor = anchor;
+      if (step?.note) preparedStep.note = step.note;
+      prepared.push(preparedStep);
+    }
+    return prepared;
+  }
+
+  function storeRecipe({ name, goal = '', steps = [], success = true, notes = '', tags = [], duration_ms = 0 }) {
+    const store = loadStore();
+    const outcome = recordOutcome(store, { name, goal, steps, success, notes, tags, duration_ms });
+    // Save whenever the store actually changed: a recorded FAILURE has
+    // stored=false but still bumps the failure count, and that is the evidence
+    // that makes a flaky recipe sink.
+    if (outcome.recipe) saveStore(store);
+    return outcome;
   }
 
   async function dispatch(name, args = {}, depth = 0) {

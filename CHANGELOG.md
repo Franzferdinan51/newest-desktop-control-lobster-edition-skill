@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.19.0] — 2026-12-16
+
+### Added
+- **Automatic recipe recording in a batch**: `desktop_run_steps({steps, recipe:
+  "name", recipe_goal})` stores the batch as a recipe when it succeeds and
+  reports `recipe: {name, stored, created, anchored, score}` in the reply. A
+  failing batch stores nothing and only records a failure against an existing
+  recipe of that name, so flaky plans sink without polluting the store.
+- `prepareRecipeSteps()` / `storeRecipe()` shared by the batch path and
+  `desktop_recipe_record`, so anchors are derived identically both ways.
+
+### Fixed
+- **Failures were never persisted.** `recordOutcome(..., success: false)` returns
+  `stored: false`, and the caller only saved the store when `stored` was true —
+  so a recorded failure lived in memory for one call and vanished. The score
+  therefore never dropped across sessions for a recipe that had started failing.
+  The store is now saved whenever a recipe record changed (any outcome), covered
+  by a test that records a failure and asserts the persisted `failures` count.
+
+### Tested
+- 233 Node tests pass locally, 0 skipped (1 new: batch → recipe auto-record,
+  failing batch creates nothing, failure counts against an existing recipe).
+- Live over MCP: `desktop_run_steps(recipe="hover-search-auto")` → `stored: true,
+  created: true, anchored: 1, score 2.25`; replay healed to the current Search
+  box (452 ms, `healed_steps: 1`, score 3.13); failing batch → `stored: false,
+  recorded_failure: false` and no new recipe; both test recipes removed after.
+
+
 ## [1.18.0] — 2026-12-16
 
 ### Added

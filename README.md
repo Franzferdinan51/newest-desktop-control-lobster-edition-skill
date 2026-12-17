@@ -689,6 +689,10 @@ against the live screen before acting.
 - **Scoring** (`desktop_recipe_list`): records are ranked by track record —
   success rate, how often it has worked, recency. Recipes that keep working rise;
   recipes that start failing sink away from the top of the list.
+- **Recording is automatic in a batch**: `desktop_run_steps({steps, recipe: "name"})`
+  saves the run when the batch succeeds (`recipe.stored/created/anchored/score`
+  come back in the reply); a failing batch stores nothing and only counts a
+  failure against an existing recipe of that name.
 - `desktop_recipe_forget` deletes one. Storage is a single JSON file at
   `~/.cache/newest-desktop-control/recipes.json` (`NEWEST_DC_RECIPE_FILE`
   overrides), written atomically.

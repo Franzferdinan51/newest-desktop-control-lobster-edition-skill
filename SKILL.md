@@ -168,6 +168,9 @@ ambiguity; never clicks a missing label.
 
 ### Learning from successful runs
 
+`desktop_run_steps({steps, recipe: "name", recipe_goal})` records the batch
+automatically when it succeeds — one call instead of record-by-hand.
+
 Before improvising a multi-step task, `desktop_recipe_list(query=…)` — it may
 already be learned. After a run works, `desktop_recipe_record(name, steps, success=true)`;
 replay with `desktop_recipe_run(name)` (anchors heal moved buttons; `dry_run: true`
