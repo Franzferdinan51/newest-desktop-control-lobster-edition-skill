@@ -410,10 +410,11 @@ export async function decide(questionSpec, {
 /** Capture the screen (or a region) as a small base64 JPEG data URI for the decider. */
 export async function captureForDecide({ region, maxWidth = 1280, runner = exec } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'ndc-decide-'));
-  const png = join(dir, 'shot.png');
-  const jpg = join(dir, 'shot.jpg');
+  const png = join(dir, 'shot.jpg');
+  const jpg = join(dir, 'shot-small.jpg');
   try {
-    const args = ['-x'];
+    // Capture straight to JPEG (130 ms vs 419 ms for PNG at Retina size).
+    const args = ['-x', '-t', 'jpg'];
     if (Array.isArray(region) && region.length === 4) args.push('-R', region.map(Number).join(','));
     args.push(png);
     await runner('screencapture', args, { timeout: 20000 });

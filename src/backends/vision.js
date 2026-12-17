@@ -92,9 +92,12 @@ export async function ocrWithVision(args = {}, deps = {}) {
 
   const region = Array.isArray(args.region) && args.region.length === 4 ? args.region.map(Number) : null;
   const dir = deps.tmpDir ?? mkdtempSync(join(tmpdir(), 'ndc-ocr-'));
-  const shot = join(dir, 'shot.png');
+  // JPEG, not PNG: screencapture spends 419 ms encoding a 14.7 MB PNG but only
+  // 130 ms on a 2 MB JPEG of the same screen, and Vision decodes the JPEG in
+  // 257 ms vs 509 ms for the PNG (~390 ms total instead of ~640 ms).
+  const shot = join(dir, 'shot.jpg');
   try {
-    const captureArgs = ['-x'];
+    const captureArgs = ['-x', '-t', 'jpg'];
     if (region) captureArgs.push('-R', region.join(','));
     captureArgs.push(shot);
     await runner('screencapture', captureArgs, { timeout: 20000 });

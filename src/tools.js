@@ -8,7 +8,7 @@ import { createDesktopBackend } from './backends/desktop.js';
 import { errorResult, jsonResult } from './response.js';
 
 const desktopToolSpecs = [
-  ['desktop_screenshot', 'Capture a desktop screenshot, optionally with region [x,y,w,h]. Pass skip_if_unchanged=true (or set NEWEST_DC_SCREENSHOT_GATE=1) to get {unchanged:true} instead of a duplicate image when the screen has not moved.', { region: { type: 'array', items: { type: 'integer' } }, skip_if_unchanged: { type: 'boolean', default: false }, heartbeat_ms: { type: 'integer', default: 2000 } }],
+  ['desktop_screenshot', 'Capture a desktop screenshot, optionally with region [x,y,w,h]. Pass skip_if_unchanged=true (or set NEWEST_DC_SCREENSHOT_GATE=1) to get {unchanged:true} instead of a duplicate image when the screen has not moved.', { region: { type: 'array', items: { type: 'integer' } }, format: { type: 'string', enum: ['jpg', 'png'], default: 'jpg', description: 'jpg (default) is ~7x smaller and ~5x faster on Retina screens (2 MB / 140 ms vs 14.7 MB / 739 ms). Pass png only when you need lossless pixels.' }, skip_if_unchanged: { type: 'boolean', default: false }, heartbeat_ms: { type: 'integer', default: 2000 } }],
   ['desktop_mouse_move', 'Move the desktop mouse cursor.', { x: { type: 'integer' }, y: { type: 'integer' }, duration: { type: 'number', default: 0 } }, ['x', 'y']],
   ['desktop_mouse_click', 'Click on the desktop.', { x: { type: 'integer' }, y: { type: 'integer' }, button: { type: 'string', default: 'left' }, clicks: { type: 'integer', default: 1 } }],
   ['desktop_mouse_scroll', 'Scroll on the desktop.', { amount: { type: 'integer', default: -3 } }],

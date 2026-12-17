@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.16.0] — 2026-12-16
+
+### Changed
+- **JPEG capture everywhere it pays.** `screencapture -t png` costs 419 ms to
+  encode 14.7 MB at Retina size; `-t jpg` is 130 ms / 2.0 MB, and Vision decodes
+  the JPEG in 257 ms vs 509 ms for PNG. `desktop_find_text` **640 → 390 ms**,
+  `desktop_wait_for_text` first poll **4190 → 368 ms**, `desktop_decide` with a
+  screenshot **565 → 303 ms**.
+- **`desktop_screenshot` defaults to `format: "jpg"`** — 140 ms / 2.0 MB against
+  739 ms / 14.7 MB for PNG (the 19 MB base64 reply was the real cost). A region
+  screenshot takes 68 ms. `format: "png"` stays available for lossless pixels.
+- **Python helper `grab()`** uses `screencapture -R` for regions instead of
+  grabbing and cropping the whole display: `desktop_zoom` **891 → 327 ms**.
+
+### Tested
+- 221 Node tests pass locally, 0 skipped.
+- Live over MCP: find_text 390/405 ms (`engine: vision`), wait_for_text 368 ms on
+  the first poll, decide+screenshot 303 ms, screenshot jpg 140 ms / png 739 ms,
+  region screenshot 68 ms (jpg) and 68 ms (png), zoom 327 ms.
+
+
 ## [1.15.0] — 2026-12-16
 
 ### Added

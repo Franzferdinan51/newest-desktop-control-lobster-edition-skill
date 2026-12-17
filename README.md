@@ -562,7 +562,7 @@ screen:
 
 | | tesseract | Vision |
 | --- | --- | --- |
-| `desktop_find_text` round trip | 2900 ms | **640 ms** |
+| `desktop_find_text` round trip | 2900 ms | **640 ms** (390 ms after the JPEG capture change) |
 | OCR only | 3730 ms | **~290 ms** |
 | words found | 477 | 391 |
 | AX labels located | 25/30 | 24/30 |
@@ -575,7 +575,17 @@ screen points with `CGDisplayBounds`, so they stay correct even when the helper
 is spawned by a background process with no window-server session.
 
 Fallbacks: non-macOS host, `NEWEST_DC_OCR=tesseract`, missing `swiftc`, or any
-capture/OCR failure → the tesseract path runs as before. `desktop_find_text`
+capture/OCR failure → the tesseract path runs as before.
+
+### Capture is the other half of the latency
+
+`screencapture -t png` spends 419 ms encoding a 14.7 MB PNG of a 5K screen;
+`-t jpg` writes 2 MB in **130 ms** and Vision decodes it in 257 ms instead of
+509 ms. So the whole OCR path now captures JPEG. `desktop_screenshot` defaults to
+`format: "jpg"` (140 ms / 2 MB, versus 739 ms / 14.7 MB for PNG — pass
+`format: "png"` for lossless pixels), a region screenshot is **68 ms**, and the
+Python helper's `grab()` uses `screencapture -R` for regions instead of grabbing
+and cropping the whole display (`desktop_zoom` 891 ms → 327 ms). `desktop_find_text`
 reports which engine answered (`engine: "vision" | "tesseract"`). Override the
 binary location with `NEWEST_DC_OCR_BIN`.
 
@@ -605,7 +615,7 @@ and it is not an LLM turn: the model answers in one shot.
 | --- | --- |
 | yes/no, text only | **25-53 ms** |
 | multiple choice, text only | **25 ms** |
-| yes/no with a 1280 px screenshot | **~550 ms** (capture ~460 ms + model 93 ms) |
+| yes/no with a 1280 px screenshot | **~300 ms** (JPEG capture + resize + model ~90 ms) |
 
 ```jsonc
 // desktop_decide { question: "Did the save complete?", state: "dialog says Saved successfully" }

@@ -124,6 +124,7 @@ test('ocrWithVision passes the region to screencapture and offsets the words', a
     assert.equal(result.words[0].cx, 615, 'region x offset applied');
     assert.equal(result.words[0].cy, 410, 'region y offset applied');
     assert.ok(seen[0].includes('-R'));
+    assert.ok(seen[0].includes('jpg'), 'captures JPEG, not PNG');
     assert.ok(seen[1].includes('--screen-points'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
